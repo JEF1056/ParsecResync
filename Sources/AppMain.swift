@@ -40,7 +40,7 @@ final class AppModel: ObservableObject {
         self.configError = configError
         env.parsecdPath = config.parsecdPath
         machine = SessionMachine(config: config, env: env, store: store)
-        machine.onChange = { [weak self] in self?.refresh() }
+        machine.onChange = { [weak self] in self?.refreshSync() }
         machine.onNeedResign = { [weak self] in self?.performResign(admin: true) }
 
         // Orphaned applied state from a crash/reboot (edge case 14.1).
@@ -73,6 +73,8 @@ final class AppModel: ObservableObject {
         }
         let orphanTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             self?.machine.tickOrphans()
+            // Watchdog: respawn a crashed parsecd without user action.
+            if self?.env.parsecdPID() == nil { self?.ensureRootHost() }
         }
         RunLoop.main.add(pollTimer, forMode: .common)
         RunLoop.main.add(orphanTimer, forMode: .common)
@@ -237,8 +239,6 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - UI refresh
-
-    func refresh() { refreshSync() }
 
     private func refreshSync() {
         guard let machine else { return }
