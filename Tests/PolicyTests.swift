@@ -94,13 +94,12 @@ func policyTests(fixtureList: String) {
         guard let plan else { check(false, "plan produced"); return }
         checkTuple2((plan.resW, plan.resH), (640, 360), "smaller mode wins the tie")
     }
-    runTest("Policy: resolveDisplay conf override / contextual / main fallback") {
-        checkEqual(Policy.resolveDisplay(in: displays, configUUID: second.persistentID, contextualID: 2)?.persistentID,
-                   second.persistentID, "conf UUID wins")
-        checkEqual(Policy.resolveDisplay(in: displays, configUUID: "", contextualID: 1)?.persistentID,
-                   second.persistentID, "contextual id maps to second display")
-        checkEqual(Policy.resolveDisplay(in: displays, configUUID: "", contextualID: nil)?.persistentID,
-                   main.persistentID, "main display fallback")
-        checkEqual(Policy.resolveDisplay(in: [], configUUID: "", contextualID: nil)?.persistentID, nil, "empty list")
+    runTest("Policy: targetDisplays conf pin vs every display") {
+        checkEqual(Policy.targetDisplays(in: displays, configUUID: second.persistentID).map(\.persistentID),
+                   [second.persistentID], "conf UUID pins one display")
+        checkEqual(Policy.targetDisplays(in: displays, configUUID: "").count,
+                   displays.count, "empty conf targets every connected display")
+        checkEqual(Policy.targetDisplays(in: displays, configUUID: "NOPE").count, 0, "unknown UUID targets none")
+        checkEqual(Policy.targetDisplays(in: [], configUUID: "").count, 0, "empty list")
     }
 }

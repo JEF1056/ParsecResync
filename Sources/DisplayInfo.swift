@@ -121,16 +121,14 @@ enum Policy {
     static let mobileShortSideLimit = 1200
     static let mobileCap = (w: 1280, h: 720)
 
-    // Which display to control: conf override UUID, else the captured display
-    // from the find_stream_display log line, else the main display.
-    static func resolveDisplay(in displays: [DPDisplay], configUUID: String, contextualID: Int?) -> DPDisplay? {
-        if !configUUID.isEmpty, let d = displays.first(where: { $0.persistentID == configUUID }) {
-            return d
+    // Which displays to control: a conf UUID pins exactly one; an empty conf
+    // targets every connected display. A target without a matching mode is
+    // skipped later by plan(), so returning it here is safe.
+    static func targetDisplays(in displays: [DPDisplay], configUUID: String) -> [DPDisplay] {
+        if !configUUID.isEmpty {
+            return displays.filter { $0.persistentID == configUUID }
         }
-        if let ctx = contextualID, let d = displays.first(where: { $0.contextualID == ctx }) {
-            return d
-        }
-        return displays.first(where: { $0.isMain })
+        return displays
     }
 
     // Returns nil when the display should not be touched (keep rule, no data, no match).

@@ -13,8 +13,8 @@ ParsecResync closes this gap:
 
 1. It watches the Parsec log file for client connections.
 2. When a client connects, it reads the size the client wants.
-3. It sets the captured display to a matching mode. Example: a 720p stream
-   for an Android phone.
+3. It sets every connected display that supports the target mode. Example: a
+   720p stream for an Android phone resizes both monitors to 1280x720.
 4. When the last client leaves, it restores the original mode.
 
 The app does not change the Parsec host app or the Parsec client apps. It needs
@@ -83,7 +83,7 @@ JSON has no comments. The tables below explain every field.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `parsecd_path` | string | No | Path to the parsecd binary. Default: `/Applications/Parsec.app/Contents/MacOS/parsecd`. If the file is missing, the app shows "Parsec not found". |
-| `display` | string | No | Persistent UUID of the display to control. Empty or absent: the app uses the captured display from the log line `find_stream_display[513] = N`, and falls back to the main display. Get your UUIDs with `displayplacer list`. |
+| `display` | string | No | Persistent UUID of the display to control. Empty or absent: every connected display is changed (displays without the target mode are skipped). A UUID pins exactly one display. Get your UUIDs with `displayplacer list`. |
 | `devices` | object | No | Per-device rules. See below. |
 
 Device rules:

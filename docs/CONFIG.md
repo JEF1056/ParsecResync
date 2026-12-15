@@ -20,8 +20,9 @@ Fields:
 - `parsecd_path` (string, optional): location of parsecd. Default as shown.
   If the file is missing → app shows "Parsec not found", no crash.
 - `display` (string, optional): persistent display UUID to control.
-  Empty or absent → use the captured display from the log line
-  `find_stream_display[513] = N`, falling back to the main display.
+  Empty or absent → every connected display is changed (each display that
+  lacks the target mode is skipped with a warning). A UUID pins exactly one
+  display. Get your UUIDs with `displayplacer list`.
 - `devices` (object, optional): keys are device-name substrings matched
   case-insensitively against the name in `<Name>#<ID> connected.` lines.
   First matching key wins. Each value has exactly one of:

@@ -100,16 +100,17 @@ func stateMachineTests(fixtureList: String) {
         f.fireAll()
 
         let applies = f.setCalls(containing: "res:1280x720")
-        checkEqual(applies.count, 1, "applied exactly once: \(applies)")
-        check(applies.first?.contains("hz:60") ?? false, "applied hz 60")
-        check(applies.first?.contains("id:B2D24922-BAFF-448C-A431-E39A2C833D02") ?? false, "targets main display")
+        checkEqual(applies.count, 2, "every display applied once: \(applies)")
+        check(applies.allSatisfy { $0.contains("hz:60") }, "applied hz 60")
+        check(applies.contains { $0.contains("id:B2D24922-BAFF-448C-A431-E39A2C833D02") }, "targets main display")
+        check(applies.contains { $0.contains("id:A71D2F81-9D94-4CBB-899E-0C9940BEC301") }, "targets second display")
         check(f.machine.applied != nil, "applied state set")
         checkEqual(f.machine.status, SessionMachine.Status.applied, "menu status applied")
         checkEqual(f.currentMode(), "1280x720@60", "fake display now at 720p")
 
         f.machine.feed(pixelDisconnect)
         let restores = f.setCalls(containing: "res:2560x1440 hz:100")
-        checkEqual(restores.count, 1, "restored exactly once")
+        checkEqual(restores.count, 2, "both displays restored once")
         check(f.machine.applied == nil, "applied cleared")
         checkEqual(f.currentMode(), "2560x1440@100", "fake display restored")
         checkEqual(f.machine.sessions.count, 0, "sessions cleared")
@@ -122,7 +123,7 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(f.machine.sessions.count, 1, "one session for duplicate line")
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "one apply")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "one batched apply to both displays")
     }
 
     runTest("SM: restart mid-session - session survives, no double apply, orphan timeout restores") {
@@ -130,7 +131,7 @@ func stateMachineTests(fixtureList: String) {
         f.machine.feed(pixelConnect)
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "applied once")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "applied once per display")
 
         f.machine.feed(restartMarker)
         checkEqual(f.machine.sessions.count, 1, "session survives restart")
@@ -139,13 +140,13 @@ func stateMachineTests(fixtureList: String) {
         // Even if a rescan happens, the applied mode is not re-applied.
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "still one apply after restart")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "no new apply after restart")
 
         // No client returns: after 5 minutes the orphan session is dropped and restored.
         f.fakeNow = f.fakeNow.addingTimeInterval(301)
         f.machine.tickOrphans()
         checkEqual(f.machine.sessions.count, 0, "orphan session dropped")
-        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 1, "restored after orphan drop")
+        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 2, "both displays restored after orphan drop")
         check(f.machine.applied == nil, "applied cleared")
     }
 
@@ -154,7 +155,7 @@ func stateMachineTests(fixtureList: String) {
         f.machine.feed(pixelConnect)
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "first client applied")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "first client applied to both displays")
 
         f.machine.feed("[I 2026-12-14 16:52:54] Galaxy S25#555 connected.")
         checkEqual(f.machine.sessions.count, 2, "second session recorded")
@@ -164,8 +165,8 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(f.setCalls(containing: "res:2560x1440").count, 0, "no early restore")
 
         f.machine.feed("[I 2026-12-14 17:00:34] Galaxy S25#555 disconnected.")
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "still one apply total")
-        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 1, "restored after last leave")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "no second apply")
+        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 2, "both displays restored after last leave")
         checkEqual(f.currentMode(), "2560x1440@100", "display restored")
     }
 
@@ -191,11 +192,11 @@ func stateMachineTests(fixtureList: String) {
         f.scanQueue = [DetectedResolution(width: 1920, height: 1080, refresh: 60)]
         f.fireAll()
         let applies = f.setCalls(containing: "res:")
-        checkEqual(applies.count, 1, "one apply")
-        check(applies.first?.contains("res:1280x720 hz:60") ?? false, "capped at 1280x720: \(applies)")
+        checkEqual(applies.count, 2, "one apply per display")
+        check(applies.allSatisfy { $0.contains("res:1280x720 hz:60") }, "capped at 1280x720: \(applies)")
 
         f.machine.feed("[I 2026-12-14 10:06:00] Galaxy S25#555 disconnected.")
-        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 1, "restored")
+        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 2, "both displays restored")
     }
 
     runTest("SM: unknown device, scans fail -> warning + degraded, no apply") {
@@ -290,7 +291,7 @@ func stateMachineTests(fixtureList: String) {
         check(!f.scheduled.isEmpty, "force apply scheduled")
         f.fireAll()
         let applies = f.setCalls(containing: "res:1280x720 hz:60")
-        checkEqual(applies.count, 1, "conf force applied without detection")
+        checkEqual(applies.count, 2, "conf force applied to both displays without detection")
     }
 
     runTest("SM: displayplacer failure retries once then keeps state (edge 14.10)") {
@@ -299,7 +300,7 @@ func stateMachineTests(fixtureList: String) {
         f.machine.feed(pixelConnect)
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "one retry after failure")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 4, "one failed attempt plus one retry, both displays")
         check(f.machine.warnings.contains { $0.contains("displayplacer failed") }, "warning shown")
         check(f.machine.applied != nil, "state kept for Reset state")
 
@@ -316,20 +317,23 @@ func stateMachineTests(fixtureList: String) {
         check(!f.scheduled.isEmpty, "scan schedule started for resumed session")
         f.scanQueue = [pixelDetected]
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "applied after resume")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "applied to both displays after resume")
     }
 
-    runTest("SM: find_stream_display line selects the contextual display") {
+    runTest("SM: find_stream_display no longer pins a display - every display is targeted") {
         let f = MachineFixture(fixtureList: fixtureList)
-        // Contextual id 1 belongs to the second display (A71D2F81...).
+        // Contextual id 1 belongs to the second display (A71D2F81...), but an
+        // empty conf "display" targets all displays regardless of context.
         f.machine.feed("[I 2026-12-14 15:38:40] * cap_sck_init/find_stream_display[513] = 1")
         f.machine.feed(pixelConnect)
         f.scanQueue = [pixelDetected]
         f.fireAll()
         let applies = f.setCalls(containing: "res:1280x720")
-        checkEqual(applies.count, 1, "one apply")
-        check(applies.first?.contains("id:A71D2F81-9D94-4CBB-899E-0C9940BEC301") ?? false,
-              "targets the captured display: \(applies)")
+        checkEqual(applies.count, 2, "both displays applied")
+        check(applies.contains { $0.contains("id:B2D24922-BAFF-448C-A431-E39A2C833D02") },
+              "targets the main display: \(applies)")
+        check(applies.contains { $0.contains("id:A71D2F81-9D94-4CBB-899E-0C9940BEC301") },
+              "targets the second display: \(applies)")
     }
 
     runTest("SM: disconnect during the apply-retry window skips the retry (edges 14.3 + 14.10)") {
@@ -340,13 +344,13 @@ func stateMachineTests(fixtureList: String) {
         // Run only the first scan (t+10): apply attempt 0 fails and schedules a retry.
         f.scheduled.sort { $0.delay < $1.delay }
         f.scheduled.removeFirst().work()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "attempt 0 ran and failed")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "attempt 0 ran and failed")
         check(f.scheduled.contains { $0.delay == 2 }, "a 2 s retry is pending")
 
         setenv("FAKE_DP_EXIT", "0", 1)                 // transient failure cleared...
         f.machine.feed(pixelDisconnect)               // ...but the client left in the window
         f.fireAll()
-        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "retry skipped after disconnect")
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "retry skipped after disconnect")
         checkEqual(f.currentMode(), "2560x1440@100", "desktop not stuck at 720p")
         check(f.machine.applied == nil, "nothing applied, no orphaned state")
     }

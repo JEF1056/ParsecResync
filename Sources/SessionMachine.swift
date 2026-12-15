@@ -11,7 +11,8 @@ final class SessionMachine {
         var normalW: Int
         var normalH: Int
         var normalHz: Int
-        var restoreCmd: String
+        var restoreCmd: String        // one displayplacer restore command per line, same order as appliedCmds
+        var appliedCmds: [String]     // the apply command that put each display into session mode
         var detected: DetectedResolution?
     }
 
@@ -40,7 +41,7 @@ final class SessionMachine {
     static let scanDelays: [TimeInterval] = [10, 25, 45, 75]   // high-range scans (PLAN section 6)
     static let fullScanDelay: TimeInterval = 90
     static let orphanTimeout: TimeInterval = 300               // 5 minutes without activity
-    static let forceApplyDelay: TimeInterval = 2               // let Parsec log the captured display first
+    static let forceApplyDelay: TimeInterval = 0.5             // let the connect burst settle, then switch fast
 
     init(config: AppConfig, env: SystemEnv, store: StateStore) {
         self.config = config
@@ -174,34 +175,45 @@ final class SessionMachine {
         guard applied == nil else { return }
         sessions[idx].lastActivity = env.now()
 
-        guard let plan = makePlan(session: sessions[idx], detected: detected) else { return }
-        commitApply(plan: plan, detected: detected, ident: ident, attempt: 0)
+        let plans = makePlans(session: sessions[idx], detected: detected)
+        guard !plans.isEmpty else { return }
+        commitApply(plans: plans, detected: detected, ident: ident, attempt: 0)
     }
 
-    private func makePlan(session: Session, detected: DetectedResolution?) -> ApplyPlan? {
+    // One plan per target display (every connected display unless conf pins
+    // one); a display without a matching mode is skipped by Policy.plan.
+    private func makePlans(session: Session, detected: DetectedResolution?) -> [ApplyPlan] {
         let displays = env.displays()
         guard !displays.isEmpty else {
             addWarning("displayplacer list returned nothing; cannot change mode.")
-            return nil
+            return []
         }
-        guard let display = Policy.resolveDisplay(in: displays, configUUID: config.displayUUID,
-                                                  contextualID: lastStreamContextID) else {
+        let targets = Policy.targetDisplays(in: displays, configUUID: config.displayUUID)
+        guard !targets.isEmpty else {
             addWarning("No target display found (check conf \"display\" or connect a display).")
-            return nil
+            return []
         }
-        guard let plan = Policy.plan(display: display, detected: detected, rule: session.rule) else {
-            if case .keep = session.rule?.action { return nil }   // keep: silent by design
+        var plans: [ApplyPlan] = []
+        for display in targets {
+            if let plan = Policy.plan(display: display, detected: detected, rule: session.rule) {
+                plans.append(plan)
+            }
+        }
+        if plans.isEmpty {
+            if case .keep = session.rule?.action { return [] }   // keep: silent by design
             addWarning("No matching display mode for \(session.name)" +
                         (detected.map { d in " (\(d.width)x\(d.height))" } ?? "") + ".")
-            return nil
+        } else if plans.count < targets.count {
+            addWarning("Skipped \(targets.count - plans.count) display(s): no matching mode.")
         }
-        return plan
+        return plans
     }
 
-    private func commitApply(plan: ApplyPlan, detected: DetectedResolution?, ident: String, attempt: Int) {
-        let result = env.run(env.displayplacerPath, [plan.applyArg], timeout: 20)
+    private func commitApply(plans: [ApplyPlan], detected: DetectedResolution?, ident: String, attempt: Int) {
+        // One displayplacer call carries every display's command.
+        let result = env.run(env.displayplacerPath, plans.map(\.applyArg), timeout: 20)
         if result.code == 0 {
-            setApplied(from: plan, detected: detected, ident: ident)
+            setApplied(from: plans, detected: detected, ident: ident)
             return
         }
         if attempt == 0 {
@@ -210,23 +222,25 @@ final class SessionMachine {
             // leave the desktop stuck at the session mode with nothing persisted.
             env.schedule(2) { [weak self] in
                 guard let self, self.sessions.contains(where: { $0.ident == ident }) else { return }
-                self.commitApply(plan: plan, detected: detected, ident: ident, attempt: 1)
+                self.commitApply(plans: plans, detected: detected, ident: ident, attempt: 1)
             }
             return
         }
-        addWarning("displayplacer failed to apply \(plan.resW)x\(plan.resH)@\(plan.hz). State kept; use Reset state.")
+        addWarning("displayplacer failed to apply \(plans[0].resW)x\(plans[0].resH)@\(plans[0].hz). State kept; use Reset state.")
         // Keep state so "Reset state" can clean up (edge case 14.10).
-        setApplied(from: plan, detected: detected, ident: ident)
+        setApplied(from: plans, detected: detected, ident: ident)
     }
 
-    private func setApplied(from plan: ApplyPlan, detected: DetectedResolution?, ident: String) {
+    private func setApplied(from plans: [ApplyPlan], detected: DetectedResolution?, ident: String) {
         guard let idx = sessions.firstIndex(where: { $0.ident == ident }) else { return }
-        applied = AppliedState(displayUUID: plan.displayUUID,
-                               resW: plan.resW, resH: plan.resH, hz: plan.hz,
+        let primary = plans[0]   // the menu summary reports the first (main) display
+        applied = AppliedState(displayUUID: primary.displayUUID,
+                               resW: primary.resW, resH: primary.resH, hz: primary.hz,
                                normalW: 0, normalH: 0, normalHz: 0,
-                               restoreCmd: plan.restoreCmd,
+                               restoreCmd: plans.map(\.restoreCmd).joined(separator: "\n"),
+                               appliedCmds: plans.map(\.applyArg),
                                detected: detected)
-        if let (nw, nh, nhz) = parseRestoreTarget(plan.restoreCmd) {
+        if let (nw, nh, nhz) = parseRestoreTarget(primary.restoreCmd) {
             applied?.normalW = nw; applied?.normalH = nh; applied?.normalHz = nhz
         }
         sessions[idx].scanDone = true
@@ -242,26 +256,43 @@ final class SessionMachine {
             if deferredResign { fireDeferredResign() }
             return
         }
-        let appliedSpec = "\(applied.resW)x\(applied.resH)@\(applied.hz)"
+        // Per display (edge 14.4): restore every display still in its session
+        // mode; a display the user changed manually keeps their choice, and a
+        // display unplugged during the session has nothing to restore.
         let displays = env.displays()
-        guard let display = displays.first(where: { $0.persistentID == applied.displayUUID }) else {
-            addWarning("Target display no longer listed; state cleared.")
+        var restoreArgs: [String] = []
+        var keptManual = false
+        var missing = false
+        for (i, line) in applied.restoreCmd.components(separatedBy: "\n").enumerated() where !line.isEmpty {
+            guard let id = displayID(of: line),
+                  let display = displays.first(where: { $0.persistentID == id }) else {
+                missing = true
+                continue
+            }
+            if i < applied.appliedCmds.count, let spec = specOf(applied.appliedCmds[i]),
+               display.currentSpec != spec {
+                keptManual = true
+                continue
+            }
+            restoreArgs.append(line)
+        }
+        if keptManual {
+            addWarning("A display was changed manually during the session; kept their choice.")
+        }
+        if missing {
+            addWarning(restoreArgs.isEmpty ? "Target display no longer listed; state cleared."
+                                           : "A display was disconnected during the session; restored the rest.")
+        }
+        guard !restoreArgs.isEmpty else {
             self.applied = nil
             if deferredResign { fireDeferredResign() }
             return
         }
-        if display.currentSpec != appliedSpec {
-            // User changed the mode manually mid-session: keep their choice (edge 14.4).
-            addWarning("Display was changed manually during the session; kept \(display.currentSpec).")
-            self.applied = nil
-            if deferredResign { fireDeferredResign() }
-            return
-        }
-        restore(appliedRestoreCmd: applied.restoreCmd)
+        restore(args: restoreArgs)
     }
 
-    private func restore(appliedRestoreCmd: String) {
-        let result = env.run(env.displayplacerPath, [appliedRestoreCmd], timeout: 20)
+    private func restore(args: [String]) {
+        let result = env.run(env.displayplacerPath, args, timeout: 20)
         if result.code == 0 {
             self.applied = nil
             if deferredResign { fireDeferredResign() }
@@ -271,7 +302,7 @@ final class SessionMachine {
         }
         env.schedule(2) { [weak self] in
             guard let self else { return }
-            let retry = self.env.run(self.env.displayplacerPath, [appliedRestoreCmd], timeout: 20)
+            let retry = self.env.run(self.env.displayplacerPath, args, timeout: 20)
             if retry.code == 0 {
                 self.applied = nil
                 if self.deferredResign { self.fireDeferredResign() }
@@ -313,16 +344,25 @@ final class SessionMachine {
         store.clearState()
         deferredResign = false
         guard saved.resW > 0, !saved.restoreCmd.isEmpty else { return }
+        // restoreCmd can hold one line per display. A display that is not at the
+        // mode saved in its own line was stuck in session mode when we died.
         let displays = env.displays()
-        guard let display = displays.first(where: { $0.persistentID == saved.displayUUID }) else { return }
-        let normalSpec = "\(saved.normalW)x\(saved.normalH)@\(saved.normalHz)"
-        if display.currentSpec != normalSpec && !normalSpec.hasPrefix("0x0") {
-            let result = env.run(env.displayplacerPath, [saved.restoreCmd], timeout: 20)
-            if result.code == 0 {
-                addWarning("Restored your display mode after an unexpected exit.")
-            } else {
-                addWarning("Could not restore display mode after unexpected exit; state was cleared.")
-            }
+        var args: [String] = []
+        for line in saved.restoreCmd.components(separatedBy: "\n") where !line.isEmpty {
+            guard let id = displayID(of: line),
+                  let display = displays.first(where: { $0.persistentID == id }),
+                  let (w, h, hz) = parseRestoreTarget(line), w > 0, h > 0, hz > 0 else { continue }
+            if display.currentSpec != "\(w)x\(h)@\(hz)" { args.append(line) }
+        }
+        guard !args.isEmpty else {
+            onChange?()
+            return
+        }
+        let result = env.run(env.displayplacerPath, args, timeout: 20)
+        if result.code == 0 {
+            addWarning("Restored your display mode after an unexpected exit.")
+        } else {
+            addWarning("Could not restore display mode after unexpected exit; state was cleared.")
         }
         // No persist(): clearState() above already removed state.json and nothing
         // is applied yet, so re-writing a default state would resurrect the file.
@@ -350,7 +390,8 @@ final class SessionMachine {
 
     func resetState() {
         if let applied {
-            _ = env.run(env.displayplacerPath, [applied.restoreCmd], timeout: 20)
+            let args = applied.restoreCmd.components(separatedBy: "\n").filter { !$0.isEmpty }
+            if !args.isEmpty { _ = env.run(env.displayplacerPath, args, timeout: 20) }
         }
         self.applied = nil
         sessions.removeAll()
@@ -405,11 +446,12 @@ final class SessionMachine {
             let names = sessions.map(\.name).joined(separator: ", ")
             return "Scanning — waiting for client config (\(names))."
         case .applied:
-            if let a = applied, let d = a.detected {
-                return "Applied \(d.width)x\(d.height) → \(a.resW)x\(a.resH)@\(a.hz)."
-            }
             if let a = applied {
-                return "Applied \(a.resW)x\(a.resH)@\(a.hz)."
+                let suffix = a.appliedCmds.count > 1 ? " to \(a.appliedCmds.count) displays" : ""
+                if let d = a.detected {
+                    return "Applied \(d.width)x\(d.height) → \(a.resW)x\(a.resH)@\(a.hz)\(suffix)."
+                }
+                return "Applied \(a.resW)x\(a.resH)@\(a.hz)\(suffix)."
             }
             return "Applied."
         case .degraded:
@@ -423,7 +465,7 @@ final class SessionMachine {
         switch status {
         case .idle: return "ParsecResync is watching the Parsec log. Nothing to do."
         case .scanning: return "A client connected. Scanning parsecd memory for its requested resolution (can take up to 90 s)."
-        case .applied: return "The captured display is set to the session mode. It restores when the last client leaves."
+        case .applied: return "The target displays are set to the session mode. They restore when the last client leaves."
         case .degraded: return "Detection unavailable. Config rules from config.json still apply."
         case .actionNeeded: return "Re-sign pending, config error, or restore failed. Open the menu for details."
         }
@@ -453,6 +495,20 @@ final class SessionMachine {
             }
         }
         return (w, h, hz)
+    }
+
+    // "id:UUID res:..." -> UUID
+    private func displayID(of cmd: String) -> String? {
+        for token in cmd.split(separator: " ") where token.hasPrefix("id:") {
+            return String(token.dropFirst(3))
+        }
+        return nil
+    }
+
+    // "id:X res:WxH hz:N ..." -> "WxH@N"; nil when the command has no usable mode.
+    private func specOf(_ cmd: String) -> String? {
+        guard let (w, h, hz) = parseRestoreTarget(cmd), w > 0, h > 0, hz > 0 else { return nil }
+        return "\(w)x\(h)@\(hz)"
     }
 
     private func persist() {
