@@ -376,4 +376,28 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(f.setCalls(containing: "res:").count, 0, "detected resolution not applied")
         check(f.machine.applied == nil, "nothing applied")
     }
+
+    runTest("SM: idle unapplied session dropped by orphan tick after timeout (missed disconnect)") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        f.machine.feed(pixelConnect)                  // scans never resolve: nothing applied
+        check(f.machine.applied == nil, "nothing applied yet")
+
+        f.fakeNow = f.fakeNow.addingTimeInterval(301) // no disconnect line ever arrives
+        f.machine.tickOrphans()
+        checkEqual(f.machine.sessions.count, 0, "stuck session dropped after orphanTimeout")
+        check(f.wakeLocks.last == false, "wake lock released")
+    }
+
+    runTest("SM: applied session survives orphan tick while idle") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        f.fireAll()
+        check(f.machine.applied != nil, "session mode applied")
+
+        f.fakeNow = f.fakeNow.addingTimeInterval(301) // idle past orphanTimeout, no restart marker
+        f.machine.tickOrphans()
+        checkEqual(f.machine.sessions.count, 1, "applied session protected from orphan drop")
+        check(f.machine.applied != nil, "applied state kept until the disconnect line arrives")
+    }
 }

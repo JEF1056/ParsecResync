@@ -340,7 +340,7 @@ final class SessionMachine {
         let now = env.now()
         var dropped = false
         sessions.removeAll(where: { session in
-            guard session.needsRescan else { return false }
+            guard session.needsRescan || !session.scanDone else { return false }
             let stale = now.timeIntervalSince(session.lastActivity) >= Self.orphanTimeout
             if stale { dropped = true }
             return stale
