@@ -1,7 +1,8 @@
 #!/bin/sh
-# Headless tests: log parser, memory-JSON extraction, config, policy, and the
-# session state machine driven by a fake displayplacer script that records calls.
-# No display hardware or Parsec needed. Exit 0 = all pass.
+# Headless tests: log parser, memory-JSON extraction, config + hot reload,
+# re-sign script, policy, and the session state machine driven by a fake
+# displayplacer script that records calls. No display hardware or Parsec
+# needed. Exit 0 = all pass.
 set -eu
 cd "$(dirname "$0")"
 

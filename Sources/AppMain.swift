@@ -21,7 +21,7 @@ final class AppModel: ObservableObject {
     var machine: SessionMachine!
     var watcher: LogWatcher?
     private var timers: [Timer] = []
-    private var lastConfigMtime: Date?
+    private var configReloader: ConfigReloader!
     private var configError: String?
 
     private init() {}
@@ -57,10 +57,16 @@ final class AppModel: ObservableObject {
         self.watcher = watcher
 
         // Safety-net poll + config hot reload (PLAN section 9).
+        let reloader = ConfigReloader(url: store.configURL)
+        reloader.onReload = { [weak self] config, error in
+            self?.env.parsecdPath = config.parsecdPath
+            self?.machine.updateConfig(config, error: error)
+        }
+        configReloader = reloader
         let pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.watcher?.poll()
-            self.checkConfigFile()
+            self.configReloader.check()
         }
         let orphanTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             self?.machine.tickOrphans()
@@ -108,8 +114,45 @@ final class AppModel: ObservableObject {
                 } else {
                     self.note("parsecd re-signed. Restarting Parsec so the new binary takes effect.")
                     self.restartParsec()
+                    self.verifyParsecStarted(admin: admin, attempt: 0)
                 }
                 self.refreshSync()
+            }
+        }
+    }
+
+    // PLAN section 7 steps 5-6 and its failure path: after a re-sign, parsecd
+    // must come back up. If it fails to start (SIGKILL at exec), restore the
+    // backup and redo from step 2 once; if that also fails, leave the working
+    // original in place so Parsec keeps running.
+    // shortcut: verifies process presence only; PLAN's me_rate registration log
+    // line is not checked — upgrade if users report a running-but-unregistered parsecd.
+    private func verifyParsecStarted(admin: Bool, attempt: Int) {
+        let path = env.parsecdPath
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self else { return }
+            guard self.env.parsecdPID() == nil else { return }   // parsecd came back; fine
+            if attempt == 0 {
+                self.note("parsecd did not start after re-sign; restoring the backup and redoing the re-sign.")
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = Resigner.restoreBackup(parsecdPath: path, admin: admin)
+                let error = attempt == 0 ? Resigner.resign(parsecdPath: path, admin: admin) : nil
+                DispatchQueue.main.async {
+                    if let error {
+                        self.note("Re-sign redo failed: \(error)")
+                        self.resignNeeded = true
+                        self.machine.markDegraded("Re-sign declined or failed; config rules only.")
+                    } else if attempt == 0 {
+                        self.restartParsec()
+                        self.verifyParsecStarted(admin: admin, attempt: 1)
+                    } else {
+                        self.note("parsecd still will not start after re-sign; restored the original binary.")
+                        self.resignNeeded = true
+                        self.machine.markDegraded("Re-sign failed twice; config rules only.")
+                    }
+                    self.refreshSync()
+                }
             }
         }
     }
@@ -125,27 +168,8 @@ final class AppModel: ObservableObject {
 
     // MARK: - Config hot reload (edge case 14.8)
 
-    private func checkConfigFile() {
-        let url = store.configURL
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-              let mtime = attrs[.modificationDate] as? Date else { return }
-        if lastConfigMtime == nil { lastConfigMtime = mtime; return }
-        guard mtime > lastConfigMtime! else { return }
-        lastConfigMtime = mtime
-        let (config, error) = AppConfig.load(from: url)
-        env.parsecdPath = config.parsecdPath
-        machine.updateConfig(config, error: error)
-    }
-
     func reloadConfigNow() {
-        lastConfigMtime = nil
-        checkConfigFile()
-        if lastConfigMtime == nil {
-            // File absent or unreadable: force a load anyway.
-            let (config, error) = AppConfig.load(from: store.configURL)
-            env.parsecdPath = config.parsecdPath
-            machine.updateConfig(config, error: error)
-        }
+        configReloader.reloadNow()
         note("Config reloaded.")
     }
 

@@ -97,6 +97,7 @@ enum Resigner {
         /usr/bin/codesign -f -s - --identifier \(parsecIdentifier) --entitlements "\(ent)" "$TMP"
         cp "$TMP" "\(parsecdPath)"
         chmod 755 "\(parsecdPath)"
+        chown root:wheel "\(parsecdPath)"
         rm -f "$TMP"
         """
     }

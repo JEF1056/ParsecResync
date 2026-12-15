@@ -143,17 +143,27 @@ final class SessionMachine {
         guard !sessions[idx].scanDone else { return }
         guard env.now().timeIntervalSince(sessions[idx].lastActivity) < Self.orphanTimeout else { return }
 
-        if let detected = env.scanOnce(fullRange: fullRange) {
-            resolveDetection(ident: ident, detected: detected)
-            return
-        }
-        if fullRange {
-            // No hits by t+90 s and the full scan found nothing: conf fallback + warning (PLAN section 4).
-            sessions[idx].scanDone = true
-            degraded = true
-            addWarning("No resolution detected for \(sessions[idx].name); config rules only.")
-            persist()
-            onChange?()
+        // lldb can take up to 150 s: run it off the main thread and re-check
+        // every guard when the result lands (edge 14.3: the client may have
+        // left, or another scan may have applied, while this one ran).
+        env.scanOnceAsync(fullRange: fullRange) { [weak self] detected in
+            guard let self else { return }
+            guard let idx = self.sessions.firstIndex(where: { $0.ident == ident }) else { return }
+            guard self.applied == nil else { return }
+            guard !self.sessions[idx].scanDone else { return }
+
+            if let detected {
+                self.resolveDetection(ident: ident, detected: detected)
+                return
+            }
+            if fullRange {
+                // No hits by t+90 s and the full scan found nothing: conf fallback + warning (PLAN section 4).
+                self.sessions[idx].scanDone = true
+                self.degraded = true
+                self.addWarning("No resolution detected for \(self.sessions[idx].name); config rules only.")
+                self.persist()
+                self.onChange?()
+            }
         }
     }
 
@@ -195,9 +205,12 @@ final class SessionMachine {
             return
         }
         if attempt == 0 {
-            // Edge case 14.10: retry once after 2 s.
+            // Edge case 14.10: retry once after 2 s. Edge 14.3: re-check the
+            // session first — if the client left in the window, applying would
+            // leave the desktop stuck at the session mode with nothing persisted.
             env.schedule(2) { [weak self] in
-                self?.commitApply(plan: plan, detected: detected, ident: ident, attempt: 1)
+                guard let self, self.sessions.contains(where: { $0.ident == ident }) else { return }
+                self.commitApply(plan: plan, detected: detected, ident: ident, attempt: 1)
             }
             return
         }

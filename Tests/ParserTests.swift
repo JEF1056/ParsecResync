@@ -290,3 +290,64 @@ func stateStoreTests() {
         check(store.loadState() == nil, "cleared")
     }
 }
+
+// MARK: - Config hot reload (review fix 1 regression)
+
+func configReloaderTests() {
+    func tempConfigURL(_ name: String) -> URL {
+        URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("\(name)-\(UUID().uuidString).json")
+    }
+
+    runTest("ConfigReloader: manual reload loads the file even when mtime is unchanged") {
+        let url = tempConfigURL("cfg-reload")
+        try? #"{"parsecd_path": "/first"}"#.write(to: url, atomically: true, encoding: .utf8)
+        var loaded: [String] = []
+        let reloader = ConfigReloader(url: url)
+        reloader.onReload = { cfg, _ in loaded.append(cfg.parsecdPath) }
+
+        reloader.check()                                   // first sighting: baseline only
+        check(loaded.isEmpty, "first check only stamps the baseline")
+
+        // The old bug: nil-ing the baseline made check() re-stamp and return,
+        // so a manual reload never loaded the file. reloadNow must load anyway.
+        reloader.reloadNow()
+        checkEqual(loaded.count, 1, "manual reload loads the file")
+        checkEqual(loaded.last ?? "", "/first", "loaded content is correct")
+
+        reloader.check()                                  // baseline re-stamped: no duplicate
+        checkEqual(loaded.count, 1, "poll does not reload an unchanged file")
+
+        try? #"{"parsecd_path": "/second"}"#.write(to: url, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(10)],
+                                               ofItemAtPath: url.path)
+        reloader.check()
+        checkEqual(loaded.count, 2, "poll picks up a changed file")
+        checkEqual(loaded.last ?? "", "/second", "new content loaded")
+    }
+
+    runTest("ConfigReloader: manual reload with an absent file still reports defaults") {
+        let url = tempConfigURL("cfg-absent-reload")
+        var loads = 0
+        var loadError: String? = "unset"
+        let reloader = ConfigReloader(url: url)
+        reloader.onReload = { cfg, err in loads += 1; loadError = err }
+        reloader.reloadNow()
+        checkEqual(loads, 1, "absent file still triggers a load")
+        check(loadError == nil, "absent file is not an error")
+    }
+}
+
+// MARK: - Resigner script (review fix 3)
+
+func resignerTests() {
+    runTest("Resign: script keeps root:wheel ownership and mode 755") {
+        // A missing parsecd path is fine: ensureBackup skips non-original binaries.
+        guard let script = try? Resigner.resignScript(parsecdPath: "/nonexistent/parsecd-test") else {
+            check(false, "resignScript threw"); return
+        }
+        check(script.contains("chown root:wheel"), "script chowns to root:wheel")
+        check(script.contains("chmod 755"), "script chmods 755")
+        check(script.contains("set -e"), "script fails fast")
+    }
+}

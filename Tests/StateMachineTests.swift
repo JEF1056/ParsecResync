@@ -46,6 +46,8 @@ final class MachineFixture {
             guard let self, !self.scanQueue.isEmpty else { return nil }
             return self.scanQueue.removeFirst()
         }
+        // Run scan work inline so headless tests stay synchronous and deterministic.
+        env.scanExecutor = { $0() }
         var cfg = AppConfig()
         configure?(&cfg)
         machine = SessionMachine(config: cfg, env: env, store: store)
@@ -328,5 +330,41 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(applies.count, 1, "one apply")
         check(applies.first?.contains("id:A71D2F81-9D94-4CBB-899E-0C9940BEC301") ?? false,
               "targets the captured display: \(applies)")
+    }
+
+    runTest("SM: disconnect during the apply-retry window skips the retry (edges 14.3 + 14.10)") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        setenv("FAKE_DP_EXIT", "1", 1)                  // first apply attempt fails
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        // Run only the first scan (t+10): apply attempt 0 fails and schedules a retry.
+        f.scheduled.sort { $0.delay < $1.delay }
+        f.scheduled.removeFirst().work()
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "attempt 0 ran and failed")
+        check(f.scheduled.contains { $0.delay == 2 }, "a 2 s retry is pending")
+
+        setenv("FAKE_DP_EXIT", "0", 1)                 // transient failure cleared...
+        f.machine.feed(pixelDisconnect)               // ...but the client left in the window
+        f.fireAll()
+        checkEqual(f.setCalls(containing: "res:1280x720").count, 1, "retry skipped after disconnect")
+        checkEqual(f.currentMode(), "2560x1440@100", "desktop not stuck at 720p")
+        check(f.machine.applied == nil, "nothing applied, no orphaned state")
+    }
+
+    runTest("SM: scan result discarded when the client leaves while lldb runs (edge 14.3)") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        var inFlight: [() -> Void] = []
+        f.env.scanExecutor = { inFlight.append($0) }   // park scan work like a real background queue
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        f.scheduled.sort { $0.delay < $1.delay }
+        f.scheduled.removeFirst().work()               // first scan starts, parks in the executor
+        checkEqual(inFlight.count, 1, "scan handed to the executor")
+        checkEqual(f.dpCalls().count, 0, "no displayplacer calls yet")
+
+        f.machine.feed(pixelDisconnect)               // client leaves while lldb is running
+        for work in inFlight { work() }               // scan lands: result must be discarded
+        checkEqual(f.setCalls(containing: "res:").count, 0, "detected resolution not applied")
+        check(f.machine.applied == nil, "nothing applied")
     }
 }

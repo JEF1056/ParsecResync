@@ -96,12 +96,30 @@ final class SystemEnv {
     // Test hook: when set, replaces the real codesign check.
     var signatureProvider: (() -> Bool)?
 
+    // Test hook: wraps how asynchronous scan work is executed. The default runs
+    // it on a background queue so lldb (up to 150 s) never blocks the menu UI;
+    // tests set this to run inline and stay deterministic.
+    var scanExecutor: ((@escaping () -> Void) -> Void)?
+
     // MARK: - Memory scan (lldb)
 
     func scanOnce(fullRange: Bool) -> DetectedResolution? {
         if let scanProvider { return scanProvider(fullRange) }
         guard let pid = parsecdPID() else { return nil }
         return Scanner.scan(pid: pid, fullRange: fullRange)
+    }
+
+    // Async scan: runs off the main thread, delivers the result on the main
+    // thread (SessionMachine is main-thread only).
+    func scanOnceAsync(fullRange: Bool, _ completion: @escaping (DetectedResolution?) -> Void) {
+        if let scanExecutor {
+            scanExecutor { completion(self.scanOnce(fullRange: fullRange)) }
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let detected = self?.scanOnce(fullRange: fullRange)
+            DispatchQueue.main.async { completion(detected) }
+        }
     }
 }
 
