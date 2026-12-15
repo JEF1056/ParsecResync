@@ -94,7 +94,7 @@ enum Resigner {
         set -e
         TMP="$(mktemp /tmp/parsecresync.XXXXXX)"
         cp "\(src)" "$TMP"
-        /usr/bin/codesign -f -s - --identifier \(parsecIdentifier) --entitlements "\(ent)" "$TMP"
+        /usr/bin/codesign -f -s - --identifier \(parsecIdentifier) --entitlements "\(ent.path)" "$TMP"
         cp "$TMP" "\(parsecdPath)"
         chmod 755 "\(parsecdPath)"
         chown root:wheel "\(parsecdPath)"

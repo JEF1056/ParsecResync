@@ -377,4 +377,13 @@ func resignerTests() {
         check(script.contains("chmod 755"), "script chmods 755")
         check(script.contains("set -e"), "script fails fast")
     }
+    runTest("Resign: entitlements path is a plain filesystem path, not a file:// URL") {
+        // Regression: "\(ent)" interpolated the URL as file:///...%20... and
+        // codesign failed with "cannot read entitlement data" on the live Mac.
+        guard let script = try? Resigner.resignScript(parsecdPath: "/nonexistent/parsecd-test") else {
+            check(false, "resignScript threw"); return
+        }
+        check(!script.contains("file://"), "no file:// URL in script")
+        check(script.contains(Resigner.ent3URL.path), "plain entitlements path present")
+    }
 }
