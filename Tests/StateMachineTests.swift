@@ -341,22 +341,6 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "applied to both displays after resume")
     }
 
-    runTest("SM: find_stream_display no longer pins a display - every display is targeted") {
-        let f = MachineFixture(fixtureList: fixtureList)
-        // Contextual id 1 belongs to the second display (A71D2F81...), but an
-        // empty conf "display" targets all displays regardless of context.
-        f.machine.feed("[I 2026-12-14 15:38:40] * cap_sck_init/find_stream_display[513] = 1")
-        f.machine.feed(pixelConnect)
-        f.scanQueue = [pixelDetected]
-        f.fireAll()
-        let applies = f.setCalls(containing: "res:1280x720")
-        checkEqual(applies.count, 2, "both displays applied")
-        check(applies.contains { $0.contains("id:B2D24922-BAFF-448C-A431-E39A2C833D02") },
-              "targets the main display: \(applies)")
-        check(applies.contains { $0.contains("id:A71D2F81-9D94-4CBB-899E-0C9940BEC301") },
-              "targets the second display: \(applies)")
-    }
-
     runTest("SM: disconnect during the apply-retry window skips the retry (edges 14.3 + 14.10)") {
         let f = MachineFixture(fixtureList: fixtureList)
         setenv("FAKE_DP_EXIT", "1", 1)                  // first apply attempt fails

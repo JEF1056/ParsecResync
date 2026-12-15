@@ -207,8 +207,8 @@ final class AppModel: ObservableObject {
         for line in watcher.recentLogLines(count: 200) {
             switch LogParser.parse(line) {
             case .connect(let ident, let name): active[ident] = name
-            case .disconnect(let ident, _): active[ident] = nil
-            case .parsecRestart, .streamDisplay: break
+            case .disconnect(let ident): active[ident] = nil
+            case .parsecRestart: break
             case nil: break
             }
         }

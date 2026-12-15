@@ -42,9 +42,11 @@ Recording "Allow" click covers screen/audio capture.
 
 Requires passwordless sudo for `/Applications/Parsec.app/Contents/MacOS/parsecd`.
 
-Known cosmetic issue: macOS shows a "requesting to bypass the system private
-window picker" prompt for screen/audio on every session while the host runs as
-root. It is informational — video and touch work with or without clicking Allow.
+After every Parsec update (or re-sign), macOS shows one Screen Recording prompt
+for Parsec while the host runs as root: click **Allow** once. The system TCC
+grant pins the old binary's hash, so a stale grant means no video and a prompt
+every 1.5 s until you reset it. The re-sign step resets the pin for you; the
+one Allow click then sticks until the next Parsec update.
 
 The app does not change the Parsec host app or the Parsec client apps. It needs
 no Screen Recording permission, because it never captures pixels.

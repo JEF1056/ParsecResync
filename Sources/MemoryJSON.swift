@@ -83,9 +83,4 @@ enum MemoryJSON {
         }
         return nil
     }
-
-    // Lossy UTF-8 decode helper for lldb hex-dump output.
-    static func string(from bytes: [UInt8]) -> String {
-        String(decoding: bytes, as: UTF8.self)
-    }
 }

@@ -9,7 +9,7 @@ func logParserTests() {
     }
     runTest("LogParser: real disconnect line") {
         let ev = LogParser.parse("[I 2026-12-14 17:23:39] JEF1056#6600252 disconnected.")
-        checkEqual(ev, .disconnect(ident: "JEF1056#6600252", name: "JEF1056"), "disconnect parsed")
+        checkEqual(ev, .disconnect(ident: "JEF1056#6600252"), "disconnect parsed")
     }
     runTest("LogParser: phone-style name with space") {
         let ev = LogParser.parse("[I 2026-12-14 10:00:00] Pixel 9#123 connected.")
@@ -18,14 +18,6 @@ func logParserTests() {
     runTest("LogParser: restart marker") {
         let ev = LogParser.parse("[F 2026-12-14 19:50:48] ===== Parsec: Started =====")
         checkEqual(ev, .parsecRestart, "restart parsed")
-    }
-    runTest("LogParser: find_stream_display real line") {
-        let ev = LogParser.parse("[I 2026-12-14 15:38:40] * cap_sck_init/find_stream_display[513] = 2")
-        checkEqual(ev, .streamDisplay(id: 2), "display id parsed")
-    }
-    runTest("LogParser: find_stream_display other value") {
-        let ev = LogParser.parse("[I 2026-11-20 20:13:15] * cap_sck_init/find_stream_display[513] = 7")
-        checkEqual(ev, .streamDisplay(id: 7), "display id 7")
     }
     runTest("LogParser: noise lines are ignored") {
         check(LogParser.parse("[D 2026-12-14 19:44:31] MTY_WebSocketRead_block_invoke_2: NSURLSessionWebSocketTask:receiveMessage failed: The operation couldn\u{2019}t be completed. Socket is not connected") == nil, "socket noise ignored")
@@ -179,14 +171,12 @@ func listParserTests() {
         guard displays.count == 2 else { return }
         let main = displays[0]
         checkEqual(main.persistentID, "B2D24922-BAFF-448C-A431-E39A2C833D02", "main persistent id")
-        checkEqual(main.contextualID, 2, "main contextual id")
         check(main.isMain, "first display is main")
         checkEqual(main.currentSpec, "2560x1440@100", "current mode")
         checkEqual(main.curDepth, 8, "color depth")
         check(main.curScaled, "scaling on")
         let second = displays[1]
         checkEqual(second.persistentID, "A71D2F81-9D94-4CBB-899E-0C9940BEC301", "second persistent id")
-        checkEqual(second.contextualID, 1, "second contextual id")
         check(!second.isMain, "second is not main")
         check(main.modes.count > 50, "main has many modes (\(main.modes.count))")
     }
@@ -196,24 +186,6 @@ func listParserTests() {
         check(main.modes.contains(DPMode(w: 1280, h: 720, hz: 60, depth: 8, scaled: false)), "1280x720@60 non-scaled present")
         check(main.modes.contains(DPMode(w: 1280, h: 720, hz: 60, depth: 8, scaled: true)), "1280x720@60 scaled present")
         check(main.modes.contains(DPMode(w: 2560, h: 1440, hz: 100, depth: 8, scaled: true)), "current mode line parsed despite suffix")
-    }
-    runTest("ListParser: legacy resolution format") {
-        let legacy = """
-        Persistent screen id: LEGACY-1
-        Contextual screen id: 5
-        Resolution: 1920x1080
-        Hertz: 60
-        Color Depth: 8
-        Scaling: off
-        Available resolutions:
-          1280x720 (1280x720) 60 Hz
-          2560x1440 (2560x1440) 60 Hz
-        """
-        let displays = DisplayplacerListParser.parse(legacy)
-        checkEqual(displays.count, 1, "one display")
-        guard let d = displays.first else { return }
-        checkEqual(d.modes.count, 2, "two legacy modes")
-        check(d.modes.contains(DPMode(w: 1280, h: 720, hz: 60, depth: 8, scaled: false)), "legacy mode parsed")
     }
 }
 

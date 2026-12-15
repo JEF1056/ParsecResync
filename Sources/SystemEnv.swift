@@ -118,10 +118,6 @@ final class SystemEnv {
                           stderr: String(decoding: errData, as: UTF8.self))
     }
 
-    func runShell(_ command: String, timeout: TimeInterval? = nil) -> ProcResult {
-        run("/bin/sh", ["-c", command], timeout: timeout)
-    }
-
     // Starts parsecd as root, detached. Parsec's HID manager (Android touch)
     // only opens with root privileges; spawning from here keeps ParsecResync as
     // the TCC-responsible process, so its Accessibility grant covers parsecd.

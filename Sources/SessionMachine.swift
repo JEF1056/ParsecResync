@@ -27,7 +27,6 @@ final class SessionMachine {
 
     private(set) var sessions: [Session] = []
     private(set) var applied: AppliedState?
-    private(set) var lastStreamContextID: Int?
     private(set) var warnings: [String] = []
     private(set) var degraded = false          // conf-rules-only mode (no re-sign / scans keep failing)
     private(set) var deferredResign = false    // re-sign waits for the last disconnect (edge 14.9)
@@ -41,7 +40,10 @@ final class SessionMachine {
     static let scanDelays: [TimeInterval] = [10, 25, 45, 75]   // high-range scans (PLAN section 6)
     static let fullScanDelay: TimeInterval = 90
     static let orphanTimeout: TimeInterval = 300               // 5 minutes without activity
-    static let forceApplyDelay: TimeInterval = 0.5             // let the connect burst settle, then switch fast
+    // Parsec starts its screen-capture stream ~1 s after connect and needs it
+    // fully up before a mode change; switching earlier stalls the capture and
+    // the client sees no video. 3 s lets the encoder initialize first.
+    static let forceApplyDelay: TimeInterval = 3.0
 
     init(config: AppConfig, env: SystemEnv, store: StateStore) {
         self.config = config
@@ -69,11 +71,8 @@ final class SessionMachine {
         guard let event = LogParser.parse(line) else { return }
         switch event {
         case .connect(let ident, let name): handleConnect(ident: ident, name: name)
-        case .disconnect(let ident, _): handleDisconnect(ident: ident)
+        case .disconnect(let ident): handleDisconnect(ident: ident)
         case .parsecRestart: handleRestart()
-        case .streamDisplay(let id):
-            lastStreamContextID = id
-            persist()
         }
     }
 
@@ -427,11 +426,6 @@ final class SessionMachine {
         warnings.removeAll(where: { $0.hasPrefix("Config error") })
         if let error { addWarning(error) }
         persist()
-        onChange?()
-    }
-
-    func clearWarnings() {
-        warnings.removeAll()
         onChange?()
     }
 

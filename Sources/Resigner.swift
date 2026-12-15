@@ -52,10 +52,8 @@ enum Resigner {
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
-        var data = Data()
-        proc.standardError = pipe
         do { try proc.run() } catch { return .unknown }
-        data = pipe.fileHandleForReading.readDataToEndOfFile()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
         proc.waitUntilExit()
         let report = String(decoding: data, as: UTF8.self)
 
@@ -99,6 +97,11 @@ enum Resigner {
         chmod 755 "\(parsecdPath)"
         chown root:wheel "\(parsecdPath)"
         rm -f "$TMP"
+        # The system TCC ScreenCapture entry pins parsecd's cdhash. Re-sign or a
+        # Parsec update changes the hash, the pin goes stale, and the root host
+        # loses screen capture (repeated prompts, no video). Reset forces one
+        # fresh Allow click on the next session.
+        tccutil reset ScreenCapture \(parsecIdentifier) || true
         """
     }
 

@@ -13,7 +13,6 @@ struct DPMode: Equatable {
 // One display block from `displayplacer list` output.
 struct DPDisplay {
     var persistentID = ""
-    var contextualID: Int?
     var curW = 0
     var curH = 0
     var curHz = 0
@@ -38,9 +37,7 @@ enum DisplayplacerListParser {
                 continue
             }
             guard let cur = displays.lastIndex(where: { !$0.persistentID.isEmpty }) else { continue }
-            if line.hasPrefix("Contextual screen id:") {
-                displays[cur].contextualID = Int(afterColon(line).trimmingCharacters(in: .whitespaces))
-            } else if line.hasPrefix("Resolution:") {
+            if line.hasPrefix("Resolution:") {
                 if let (w, h) = firstSize(afterColon(line)) {
                     displays[cur].curW = w
                     displays[cur].curH = h
@@ -62,33 +59,23 @@ enum DisplayplacerListParser {
     }
 
     // Accepts "mode 21: res:1280x720 hz:60 color_depth:8 [scaling:on]"
-    // and the legacy "  1280x720 (1280x720) 60 Hz" form.
     static func parseModeLine(_ line: String) -> DPMode? {
-        if let resRange = line.range(of: "res:") {
-            let rest = line[resRange.upperBound...]
-            let nums = rest.split(separator: " ").map(String.init)
-            guard nums.count >= 2 else { return nil }
-            let sizeParts = nums[0].split(separator: "x")
-            guard sizeParts.count == 2, let w = Int(sizeParts[0]), let h = Int(sizeParts[1]) else { return nil }
-            var hz = 0
-            var depth = 8
-            var scaled = false
-            for token in nums.dropFirst() {
-                if token.hasPrefix("hz:") { hz = Int(token.dropFirst(3)) ?? 0 }
-                else if token.hasPrefix("color_depth:") { depth = Int(token.dropFirst(12)) ?? 8 }
-                else if token == "scaling:on" { scaled = true }
-            }
-            guard w > 0, h > 0, hz > 0 else { return nil }
-            return DPMode(w: w, h: h, hz: hz, depth: depth, scaled: scaled)
-        }
-        // Legacy form: leading whitespace, "WxH (WxH) NN Hz"
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        let cols = trimmed.split(separator: " ")
-        guard cols.count >= 3, cols[0].contains("x"), !cols[0].hasPrefix("(") else { return nil }
-        let sizeParts = cols[0].split(separator: "x")
+        guard let resRange = line.range(of: "res:") else { return nil }
+        let rest = line[resRange.upperBound...]
+        let nums = rest.split(separator: " ").map(String.init)
+        guard nums.count >= 2 else { return nil }
+        let sizeParts = nums[0].split(separator: "x")
         guard sizeParts.count == 2, let w = Int(sizeParts[0]), let h = Int(sizeParts[1]) else { return nil }
-        guard let hz = Int(cols[2]), hz > 0 else { return nil }
-        return DPMode(w: w, h: h, hz: hz, depth: 8, scaled: false)
+        var hz = 0
+        var depth = 8
+        var scaled = false
+        for token in nums.dropFirst() {
+            if token.hasPrefix("hz:") { hz = Int(token.dropFirst(3)) ?? 0 }
+            else if token.hasPrefix("color_depth:") { depth = Int(token.dropFirst(12)) ?? 8 }
+            else if token == "scaling:on" { scaled = true }
+        }
+        guard w > 0, h > 0, hz > 0 else { return nil }
+        return DPMode(w: w, h: h, hz: hz, depth: depth, scaled: scaled)
     }
 
     private static func afterColon(_ line: String) -> Substring {
