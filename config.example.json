@@ -1,0 +1,9 @@
+{
+  "parsecd_path": "/Applications/Parsec.app/Contents/MacOS/parsecd",
+  "display": "",
+  "devices": {
+    "Pixel":  { "force": "1280x720@60" },
+    "Galaxy": { "cap": "1280x720" },
+    "iMac":   { "keep": true }
+  }
+}
