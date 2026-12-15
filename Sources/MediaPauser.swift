@@ -9,6 +9,24 @@ import Foundation
 enum MediaPauser {
     static let pauseCommand: Int32 = 1     // kMRPauseCommand; verified live (0=play, 2=toggle)
 
+    // Chrome videos never register a system media session here, so MediaRemote
+    // cannot see them. Pause every tab's media elements directly instead.
+    // Needs Chrome > View > Developer > "Allow JavaScript from Apple Events"
+    // (one-time). The `is running` guard keeps connect from launching Chrome.
+    static let chromePauseScript = """
+    if application "Google Chrome" is running then
+      tell application "Google Chrome"
+        repeat with w in windows
+          repeat with t in tabs of w
+            try
+              execute t javascript "document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})"
+            end try
+          end repeat
+        end repeat
+      end tell
+    end if
+    """
+
     static func pauseIfPlaying() {
         guard let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
               let getSym = dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying"),

@@ -78,6 +78,11 @@ final class SystemEnv {
     func pauseMedia() {
         if let mediaPauser { mediaPauser(); return }
         MediaPauser.pauseIfPlaying()
+        // Chrome runs off the main thread: ~15 tabs x AppleScript round-trips.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+            _ = self.run("/usr/bin/osascript", ["-e", MediaPauser.chromePauseScript], timeout: 30)
+        }
     }
 
     // MARK: - Process running
