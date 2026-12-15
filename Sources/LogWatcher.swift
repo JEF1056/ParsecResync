@@ -6,8 +6,12 @@ import CoreServices
 // directory appearing late, rotation races). Handles truncation/rotation by
 // re-reading from 0 and deduplicating recent lines by hash.
 final class LogWatcher {
-    static let logDir = "/Users/Shared/.parsec"
+    static let defaultLogDir = "/Users/Shared/.parsec"
     static let fileNames = ["log.txt", "log.1.txt"]
+
+    // Set from config (parsec_log_dir); the host's log location depends on how
+    // parsecd is launched (root runs log under /var/root/.parsec).
+    var logDir = LogWatcher.defaultLogDir
 
     var onLines: ([String]) -> Void = { _ in }
 
@@ -34,7 +38,7 @@ final class LogWatcher {
         }
         guard let stream = FSEventStreamCreate(
                 kCFAllocatorDefault, callback, &context,
-                [LogWatcher.logDir] as CFArray,
+                [logDir] as CFArray,
                 FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                 0.4, UInt32(kFSEventStreamCreateFlagNone)) else { return }
         streamRef = stream
@@ -52,7 +56,7 @@ final class LogWatcher {
     }
 
     private func seed(_ name: String) {
-        let path = "\(LogWatcher.logDir)/\(name)"
+        let path = "\(logDir)/\(name)"
         if let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int {
             states[name] = FileState(offset: size)
         } else {
@@ -64,7 +68,7 @@ final class LogWatcher {
     func poll() {
         var fresh: [String] = []
         for name in Self.fileNames {
-            let path = "\(LogWatcher.logDir)/\(name)"
+            let path = "\(logDir)/\(name)"
             guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else {
                 states[name] = nil
                 continue
@@ -102,7 +106,7 @@ final class LogWatcher {
     }
 
     // Last N lines of log.txt for the launch-time session resume (edge case 14.6).
-    static func recentLogLines(count: Int = 200) -> [String] {
+    func recentLogLines(count: Int = 200) -> [String] {
         let path = "\(logDir)/log.txt"
         guard let handle = FileHandle(forReadingAtPath: path) else { return [] }
         defer { try? handle.close() }

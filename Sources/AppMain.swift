@@ -46,10 +46,11 @@ final class AppModel: ObservableObject {
         machine.recoverOnLaunch()
 
         // Resume a session whose connected. line scrolled past (edge case 14.6).
-        resumeFromRecentLog()
+        resumeFromRecentLog(logDir: config.parsecLogDir)
 
         // Follow the log (PLAN section 3 part 1).
         let watcher = LogWatcher()
+        watcher.logDir = config.parsecLogDir
         watcher.onLines = { [weak self] lines in
             for line in lines { self?.machine.feed(line) }
         }
@@ -60,6 +61,7 @@ final class AppModel: ObservableObject {
         let reloader = ConfigReloader(url: store.configURL)
         reloader.onReload = { [weak self] config, error in
             self?.env.parsecdPath = config.parsecdPath
+            self?.watcher?.logDir = config.parsecLogDir
             self?.machine.updateConfig(config, error: error)
         }
         configReloader = reloader
@@ -175,9 +177,11 @@ final class AppModel: ObservableObject {
 
     // MARK: - Launch resume (edge case 14.6)
 
-    private func resumeFromRecentLog() {
+    private func resumeFromRecentLog(logDir: String) {
         var active: [String: String] = [:]     // ident -> name, connect minus disconnect
-        for line in LogWatcher.recentLogLines(count: 200) {
+        let watcher = LogWatcher()
+        watcher.logDir = logDir
+        for line in watcher.recentLogLines(count: 200) {
             switch LogParser.parse(line) {
             case .connect(let ident, let name): active[ident] = name
             case .disconnect(let ident, _): active[ident] = nil

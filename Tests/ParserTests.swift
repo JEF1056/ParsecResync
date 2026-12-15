@@ -121,6 +121,17 @@ func configTests() {
         checkEqual(cfg.rule(forDeviceName: "iMac 24"), DeviceRule(action: .keep), "imac keep")
         check(cfg.rule(forDeviceName: "Unknown Device") == nil, "unknown device has no rule")
     }
+    runTest("Config: parsec_log_dir overrides the default log directory") {
+        let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cfg-logdir-\(UUID().uuidString).json")
+        try? #"{"parsec_log_dir": "/var/root/.parsec"}"#.write(to: url, atomically: true, encoding: .utf8)
+        let (cfg, err) = AppConfig.load(from: url)
+        check(err == nil, "no error")
+        checkEqual(cfg.parsecLogDir, "/var/root/.parsec", "custom log dir")
+        let url2 = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cfg-logdir-def-\(UUID().uuidString).json")
+        try? "{}".write(to: url2, atomically: true, encoding: .utf8)
+        let (cfg2, _) = AppConfig.load(from: url2)
+        checkEqual(cfg2.parsecLogDir, "/Users/Shared/.parsec", "default log dir")
+    }
     runTest("Config: case-insensitive substring match, first key wins") {
         let json = #"{"devices": {"pixel": {"cap": "1280x720"}, "Pixel 10 Pro": {"keep": true}}}"#
         let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("cfg-dup-\(UUID().uuidString).json")

@@ -17,6 +17,10 @@ struct AppConfig {
     }
 
     var parsecdPath = "/Applications/Parsec.app/Contents/MacOS/parsecd"
+    // Where parsecd writes its log. Root-run hosts log under /var/root/.parsec
+    // (Parsec uses the effective uid's home), so this must follow however the
+    // host is launched.
+    var parsecLogDir = "/Users/Shared/.parsec"
     var displayUUID = ""
     // Ordered list; first key that is a case-insensitive substring of the device
     // name wins. JSONSerialization does not preserve file order, so keys are
@@ -39,6 +43,7 @@ struct AppConfig {
         }
         var problems: [String] = []
         if let p = root["parsecd_path"] as? String, !p.isEmpty { cfg.parsecdPath = p }
+        if let d = root["parsec_log_dir"] as? String, !d.isEmpty { cfg.parsecLogDir = d }
         if let d = root["display"] as? String { cfg.displayUUID = d }
         if let devs = root["devices"] as? [String: Any] {
             for key in devs.keys.sorted(by: { $0.lowercased() < $1.lowercased() }) {
