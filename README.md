@@ -131,8 +131,8 @@ The menu bar icon shows the current state. Every state has a one-line tooltip.
 | Degraded | Config rules only (no re-sign, or scans keep failing). |
 | Action needed | Re-sign pending, config error, or restore failed. |
 
-Menu items: **Reload config**, **Launch at Login**, **Reset state**, **Quit**.
-A re-sign item appears when a re-sign is needed.
+Menu items: **Reload config**, **Re-sign parsecd** (marked "(needed)" when a
+re-sign is pending), **Launch at Login**, **Reset state**, **Quit**.
 
 ## Known limits
 
@@ -191,6 +191,17 @@ never need to revert to the original binary.
 5. Optional — delete `~/Library/Application Support/ParsecResync/`. This folder
    holds config, state, and the parsecd backup. Do this after step 4 if you
    restored the original.
+
+## Build from source
+
+Requires the macOS command line tools (`swiftc`) and `displayplacer`
+(`brew install displayplacer`) for the embedded binary.
+
+```sh
+./test.sh        # headless test suite; no display or Parsec needed
+./build.sh       # compile, assemble dist/ParsecResync.app, ad-hoc sign, zip
+./build.sh test  # run the tests first, then build
+```
 
 ## More information
 
