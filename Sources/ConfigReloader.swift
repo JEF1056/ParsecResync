@@ -8,13 +8,20 @@ final class ConfigReloader {
     private var lastMtime: Date?
     var onReload: ((AppConfig, String?) -> Void)?
 
-    init(url: URL) { self.url = url }
+    init(url: URL) {
+        self.url = url
+        // Baseline at creation: bootstrap() already loaded this file, so the
+        // poll timer must not reload unchanged content. A file that APPEARS
+        // after startup (lastMtime == nil) still loads on the next check —
+        // the old first-sighting-stamps-baseline rule silently skipped it.
+        lastMtime = currentMtime()
+    }
 
-    // Poll timer: load only when the file's mtime moved past the baseline.
+    // Poll timer: load when the file's mtime moved past the baseline, or when
+    // the file appeared after startup.
     func check() {
         guard let mtime = currentMtime() else { return }
-        if lastMtime == nil { lastMtime = mtime; return }   // first sighting sets the baseline
-        guard mtime > lastMtime! else { return }
+        if let last = lastMtime, mtime <= last { return }
         lastMtime = mtime
         load()
     }

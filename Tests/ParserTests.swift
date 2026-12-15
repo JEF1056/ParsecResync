@@ -326,6 +326,27 @@ func configReloaderTests() {
         checkEqual(loaded.last ?? "", "/second", "new content loaded")
     }
 
+    runTest("ConfigReloader: a config file appearing after startup loads on the next poll") {
+        // Regression: the old first-sighting rule stamped the baseline and
+        // skipped the load, so a config.json written while the app ran was
+        // never picked up until its mtime changed again.
+        let url = tempConfigURL("cfg-late")
+        var loaded: [String] = []
+        let reloader = ConfigReloader(url: url)
+        reloader.onReload = { cfg, _ in loaded.append(cfg.parsecdPath) }
+
+        reloader.check()
+        check(loaded.isEmpty, "absent file is a no-op")
+
+        try? #"{"parsecd_path": "/late"}"#.write(to: url, atomically: true, encoding: .utf8)
+        reloader.check()
+        checkEqual(loaded.count, 1, "late-appearing file loads")
+        checkEqual(loaded.last ?? "", "/late", "content correct")
+
+        reloader.check()
+        checkEqual(loaded.count, 1, "no duplicate load for unchanged file")
+    }
+
     runTest("ConfigReloader: manual reload with an absent file still reports defaults") {
         let url = tempConfigURL("cfg-absent-reload")
         var loads = 0
