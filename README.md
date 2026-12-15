@@ -132,7 +132,7 @@ The menu bar icon shows the current state. Every state has a one-line tooltip.
 | Action needed | Re-sign pending, config error, or restore failed. |
 
 Menu items: **Reload config**, **Re-sign parsecd** (marked "(needed)" when a
-re-sign is pending), **Launch at Login**, **Reset state**, **Quit**.
+re-sign is pending), **Launch at Login**, **Reset state**, **Quit ParsecResync**.
 
 ## Known limits
 
@@ -172,7 +172,7 @@ never need to revert to the original binary.
 
 ## Uninstall
 
-1. Quit the app: menu bar → **Quit**.
+1. Quit the app: menu bar → **Quit ParsecResync**.
 2. If you enabled Launch at Login and the entry remains, remove it in
    **System Settings** → **General** → **Login Items**.
 3. Delete `/Applications/ParsecResync.app`.
