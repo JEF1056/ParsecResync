@@ -14,6 +14,7 @@ final class MachineFixture {
     var scanQueue: [DetectedResolution?] = []
     var needResignFired = false
     var wakeLocks: [Bool] = []
+    var mediaPauses = 0
 
     var logURL: URL { dir.appendingPathComponent("dp.log") }
     var currentURL: URL { dir.appendingPathComponent("dp.current") }
@@ -50,6 +51,7 @@ final class MachineFixture {
         // Run scan work inline so headless tests stay synchronous and deterministic.
         env.scanExecutor = { $0() }
         env.wakeLockProvider = { [weak self] in self?.wakeLocks.append($0) }
+        env.mediaPauser = { [weak self] in self?.mediaPauses += 1 }
         var cfg = AppConfig()
         configure?(&cfg)
         machine = SessionMachine(config: cfg, env: env, store: store)
@@ -172,17 +174,21 @@ func stateMachineTests(fixtureList: String) {
         checkEqual(f.currentMode(), "2560x1440@100", "display restored")
     }
 
-    runTest("SM: display sleep blocked while a session is live (idle-lock fix)") {
+    runTest("SM: display sleep blocked while a session is live; media paused on both transitions") {
         let f = MachineFixture(fixtureList: fixtureList)
+        checkEqual(f.mediaPauses, 0, "no pause before any session")
         f.machine.feed(pixelConnect)
         check(f.wakeLocks.last == true, "wake lock held on connect")
+        checkEqual(f.mediaPauses, 1, "media paused when the client enters")
 
         f.machine.feed("[I 2026-12-14 16:52:54] Galaxy S25#555 connected.")
         f.machine.feed(pixelDisconnect)       // one session left
         check(f.wakeLocks.last == true, "still held while a second session lives")
+        checkEqual(f.mediaPauses, 1, "no pause mid-session")
 
         f.machine.feed("[I 2026-12-14 17:00:34] Galaxy S25#555 disconnected.")
         check(f.wakeLocks.last == false, "released after the last client leaves")
+        checkEqual(f.mediaPauses, 2, "media paused again when the last client leaves")
     }
 
     runTest("SM: keep rule - session recorded, display untouched") {

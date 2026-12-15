@@ -66,6 +66,20 @@ final class SystemEnv {
         }
     }
 
+    // MARK: - Media pause
+    //
+    // Pauses the system media session (query-then-pause, never a toggle).
+    // Called on both session transitions: when a client enters and when the
+    // last client leaves, so media is paused either way.
+
+    // Test hook: when set, replaces the real MediaRemote pause.
+    var mediaPauser: (() -> Void)?
+
+    func pauseMedia() {
+        if let mediaPauser { mediaPauser(); return }
+        MediaPauser.pauseIfPlaying()
+    }
+
     // MARK: - Process running
 
     @discardableResult

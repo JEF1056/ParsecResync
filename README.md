@@ -18,6 +18,9 @@ ParsecResync closes this gap:
 4. When the last client leaves, it restores the original mode.
 5. While a session is live, it holds a power assertion so macOS does not idle-sleep
    the display and lock the screen mid-session.
+6. When a client enters and when the last client leaves, it pauses whatever media
+   is playing (Spotify, IINA, browser video, ...). Paused media stays paused;
+   nothing is started or resumed automatically.
 
 The app does not change the Parsec host app or the Parsec client apps. It needs
 no Screen Recording permission, because it never captures pixels.

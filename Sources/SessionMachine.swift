@@ -49,6 +49,20 @@ final class SessionMachine {
         self.store = store
     }
 
+    // Session-list transitions own both side effects: the wake lock while a
+    // session is live, and a media pause on each transition (a client enters;
+    // the last client leaves). Idempotent per transition, so the orphan-tick
+    // poll changes nothing when the session set is unchanged.
+    private var sessionLive = false
+
+    private func syncSessionState() {
+        let live = !sessions.isEmpty
+        guard live != sessionLive else { return }
+        sessionLive = live
+        env.setSessionActive(live)
+        env.pauseMedia()
+    }
+
     // MARK: - Log input
 
     func feed(_ line: String) {
@@ -72,7 +86,7 @@ final class SessionMachine {
         }
         let rule = config.rule(forDeviceName: name)
         sessions.append(Session(ident: ident, name: name, rule: rule, lastActivity: env.now()))
-        env.setSessionActive(!sessions.isEmpty)
+        syncSessionState()
         if case .force = rule?.action {
             // Conf force wins over detection: apply without waiting for a scan.
             env.schedule(Self.forceApplyDelay) { [weak self] in
@@ -98,7 +112,7 @@ final class SessionMachine {
     private func handleDisconnect(ident: String) {
         guard let idx = sessions.firstIndex(where: { $0.ident == ident }) else { return }
         sessions.remove(at: idx)
-        env.setSessionActive(!sessions.isEmpty)
+        syncSessionState()
         if sessions.isEmpty { finishLastSession() }
         persist()
         onChange?()
@@ -333,7 +347,7 @@ final class SessionMachine {
             return stale
         })
         if dropped && sessions.isEmpty { finishLastSession() }
-        env.setSessionActive(!sessions.isEmpty)
+        syncSessionState()
         persist()
         onChange?()
     }
@@ -385,7 +399,7 @@ final class SessionMachine {
                 startScans(ident: entry.ident)
             }
         }
-        env.setSessionActive(!sessions.isEmpty)
+        syncSessionState()
         persist()
         onChange?()
     }
@@ -399,7 +413,7 @@ final class SessionMachine {
         }
         self.applied = nil
         sessions.removeAll()
-        env.setSessionActive(false)
+        syncSessionState()
         warnings.removeAll()
         degraded = false
         deferredResign = false
