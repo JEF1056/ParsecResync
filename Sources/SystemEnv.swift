@@ -77,11 +77,13 @@ final class SystemEnv {
 
     func pauseMedia() {
         if let mediaPauser { mediaPauser(); return }
-        MediaPauser.pauseIfPlaying()
-        // Chrome runs off the main thread: ~15 tabs x AppleScript round-trips.
+        MediaPauser.pauseSystemSession()
+        // AppleScript round-trips (Chrome has ~15 tabs, Spotify's bridge is slow):
+        // keep them off the main thread and bounded by timeouts.
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
             _ = self.run("/usr/bin/osascript", ["-e", MediaPauser.chromePauseScript], timeout: 30)
+            _ = self.run("/usr/bin/osascript", ["-e", MediaPauser.spotifyPauseScript], timeout: 8)
         }
     }
 

@@ -27,21 +27,23 @@ enum MediaPauser {
     end if
     """
 
-    static func pauseIfPlaying() {
+    // Spotify's AppleScript bridge is slow but `pause` is idempotent: it never
+    // resumes an already-paused player. Bounded by the caller's timeout.
+    static let spotifyPauseScript = """
+    if application "Spotify" is running then
+      tell application "Spotify" to pause
+    end if
+    """
+
+    // Pause the session MediaRemote targets, unconditionally. The query that
+    // used to gate this lied whenever several apps held sessions at once
+    // (Chrome playing, other players idle -> reported not playing). A bare
+    // pause command can never start playback, so dropping the gate is safe.
+    static func pauseSystemSession() {
         guard let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
-              let getSym = dlsym(h, "MRMediaRemoteGetNowPlayingApplicationIsPlaying"),
               let sendSym = dlsym(h, "MRMediaRemoteSendCommand") else { return }
         defer { dlclose(h) }
-
-        let getFn = unsafeBitCast(getSym, to: (@convention(c) (DispatchQueue?, AnyObject) -> Void).self)
         let sendFn = unsafeBitCast(sendSym, to: (@convention(c) (Int32, UnsafeRawPointer?) -> Int32).self)
-
-        // The callback runs on the main queue; SessionMachine is main-thread only.
-        var playing = false
-        let cb: @convention(block) (Bool) -> Void = { v in playing = v }
-        getFn(DispatchQueue.main, unsafeBitCast(cb, to: AnyObject.self))
-        RunLoop.main.run(until: Date().addingTimeInterval(1))
-        guard playing else { return }
         _ = sendFn(pauseCommand, nil)
     }
 }
