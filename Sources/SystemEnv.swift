@@ -1,4 +1,5 @@
 import Foundation
+import IOKit.pwr_mgt
 
 struct ProcResult {
     let code: Int32
@@ -30,6 +31,38 @@ final class SystemEnv {
             scheduler(seconds, work)
         } else {
             DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { work() }
+        }
+    }
+
+    // MARK: - Session wake lock
+    //
+    // While a Parsec session is live, remote input does not count as local
+    // activity: after `displaysleep` minutes macOS idle-sleeps the display and,
+    // with an immediate screen lock, shows the login window mid-session. Hold a
+    // power assertion for exactly that window and release it on the last leave.
+    // Idempotent; the OS releases the assertion automatically if we die.
+
+    // Test hook: when set, replaces the real IOKit assertion.
+    var wakeLockProvider: ((Bool) -> Void)?
+    private var wakeAssertionId: IOPMAssertionID = 0
+
+    func setSessionActive(_ active: Bool) {
+        if let wakeLockProvider { wakeLockProvider(active); return }
+        if active {
+            guard wakeAssertionId == 0 else { return }
+            var id: IOPMAssertionID = 0
+            // The documented assertion-type string; the Swift constant for it is
+            // not exported by IOKit.pwr_mgt.
+            if IOPMAssertionCreateWithName("PreventUserIdleDisplaySleep" as CFString,
+                                           IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                           "ParsecResync session active" as CFString,
+                                           &id) == kIOReturnSuccess {
+                wakeAssertionId = id
+            }
+        } else {
+            guard wakeAssertionId != 0 else { return }
+            IOPMAssertionRelease(wakeAssertionId)
+            wakeAssertionId = 0
         }
     }
 

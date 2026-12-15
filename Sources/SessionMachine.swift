@@ -72,6 +72,7 @@ final class SessionMachine {
         }
         let rule = config.rule(forDeviceName: name)
         sessions.append(Session(ident: ident, name: name, rule: rule, lastActivity: env.now()))
+        env.setSessionActive(!sessions.isEmpty)
         if case .force = rule?.action {
             // Conf force wins over detection: apply without waiting for a scan.
             env.schedule(Self.forceApplyDelay) { [weak self] in
@@ -97,6 +98,7 @@ final class SessionMachine {
     private func handleDisconnect(ident: String) {
         guard let idx = sessions.firstIndex(where: { $0.ident == ident }) else { return }
         sessions.remove(at: idx)
+        env.setSessionActive(!sessions.isEmpty)
         if sessions.isEmpty { finishLastSession() }
         persist()
         onChange?()
@@ -331,6 +333,7 @@ final class SessionMachine {
             return stale
         })
         if dropped && sessions.isEmpty { finishLastSession() }
+        env.setSessionActive(!sessions.isEmpty)
         persist()
         onChange?()
     }
@@ -382,6 +385,7 @@ final class SessionMachine {
                 startScans(ident: entry.ident)
             }
         }
+        env.setSessionActive(!sessions.isEmpty)
         persist()
         onChange?()
     }
@@ -395,6 +399,7 @@ final class SessionMachine {
         }
         self.applied = nil
         sessions.removeAll()
+        env.setSessionActive(false)
         warnings.removeAll()
         degraded = false
         deferredResign = false

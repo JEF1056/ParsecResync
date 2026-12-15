@@ -16,6 +16,8 @@ ParsecResync closes this gap:
 3. It sets every connected display that supports the target mode. Example: a
    720p stream for an Android phone resizes both monitors to 1280x720.
 4. When the last client leaves, it restores the original mode.
+5. While a session is live, it holds a power assertion so macOS does not idle-sleep
+   the display and lock the screen mid-session.
 
 The app does not change the Parsec host app or the Parsec client apps. It needs
 no Screen Recording permission, because it never captures pixels.
