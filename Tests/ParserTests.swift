@@ -338,6 +338,33 @@ func configReloaderTests() {
     }
 }
 
+// MARK: - parsecd PID selection (two processes share the name "parsecd")
+
+func parsecdPIDTests() {
+    let ourPath = "/Applications/Parsec.app/Contents/MacOS/parsecd"
+    runTest("parsecdPID: picks Parsec's process when CoreParsec sorts first") {
+        // Regression: pgrep -x parsecd matches macOS CoreParsec too. After a
+        // Parsec restart the new PID is higher, so the wrong process sorted first.
+        let psOut = """
+         66297 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+         71001 /Applications/Parsec.app/Contents/MacOS/parsecd
+        """
+        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 71001, "Parsec's PID wins")
+    }
+    runTest("parsecdPID: nil when only CoreParsec runs (Parsec not started)") {
+        let psOut = " 66297 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd\n"
+        check(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath) == nil, "no false parsecd")
+    }
+    runTest("parsecdPID: custom parsecd_path matches by prefix; junk lines skipped") {
+        let psOut = """
+         not-a-pid-line
+         12345 /opt/custom/parsecd --flag
+          999 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+        """
+        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: "/opt/custom/parsecd"), 12345, "custom path match")
+    }
+}
+
 // MARK: - Resigner script (review fix 3)
 
 func resignerTests() {

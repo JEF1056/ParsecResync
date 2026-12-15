@@ -84,8 +84,32 @@ final class SystemEnv {
 
     func parsecdPID() -> Int32? {
         let r = run("/usr/bin/pgrep", ["-x", "parsecd"])
-        let first = r.stdout.split(separator: "\n").first
-        return first.flatMap { Int32($0.trimmingCharacters(in: .whitespaces)) }
+        let pids = r.stdout.split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !pids.isEmpty else { return nil }
+        // macOS has its own parsecd too (CoreParsec.framework), so the name alone
+        // is ambiguous. Pick the candidate whose executable path is ours; a nil
+        // result then correctly means "Parsec's parsecd is not running".
+        let ps = run("/bin/ps", ["-o", "pid=,command=", "-p", pids.joined(separator: ",")])
+        if ps.code == 0 && !ps.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return SystemEnv.selectParsecPID(psOutput: ps.stdout, parsecdPath: parsecdPath)
+        }
+        // ps unavailable or all candidates gone: keep the old first-match behavior.
+        return Int32(pids[0])
+    }
+
+    // Pure: from `ps -o pid=,command=` output, pick the PID whose command points
+    // at our parsecd (path prefix match, or any Parsec.app install).
+    static func selectParsecPID(psOutput: String, parsecdPath: String) -> Int32? {
+        for line in psOutput.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            guard let pid = Int32(parts[0].trimmingCharacters(in: .whitespaces)) else { continue }
+            let cmd = String(parts[1])
+            if cmd.hasPrefix(parsecdPath) || cmd.contains("/Parsec.app/") { return pid }
+        }
+        return nil
     }
 
     func signatureNeedsResign() -> Bool {
