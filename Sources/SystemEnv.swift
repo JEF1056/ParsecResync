@@ -122,6 +122,18 @@ final class SystemEnv {
         run("/bin/sh", ["-c", command], timeout: timeout)
     }
 
+    // Starts parsecd as root, detached. Parsec's HID manager (Android touch)
+    // only opens with root privileges; spawning from here keeps ParsecResync as
+    // the TCC-responsible process, so its Accessibility grant covers parsecd.
+    func spawnRootHost() {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        proc.arguments = [parsecdPath]
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
+        try? proc.run()
+    }
+
     // MARK: - displayplacer
 
     func listOutput() -> String? {

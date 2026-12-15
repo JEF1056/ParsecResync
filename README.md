@@ -27,19 +27,20 @@ ParsecResync closes this gap:
 
 Parsec's host daemon (`parsecd`) cannot open the HID manager as an ordinary user
 (`IOHIDManagerOpen` fails with `kIOReturnNotPrivileged`), which kills touch input
-from Android clients. Run it as root via a login LaunchAgent that elevates with
-sudo (requires passwordless sudo for that binary):
+from Android clients. ParsecResync therefore supervises the host: it starts
+`parsecd` via passwordless sudo and keeps it as its child, so the TCC-responsible
+process is ParsecResync itself. Grant ParsecResync the Accessibility prompt once
+(shown on first launch); parsecd inherits that grant for HID, and one Screen
+Recording "Allow" click covers screen/audio capture.
 
-```xml
-~/Library/LaunchAgents/tv.parsec.www.host.plist
-  ProgramArguments: /usr/bin/sudo /Applications/Parsec.app/Contents/MacOS/parsecd
-  RunAtLoad + KeepAlive: true
-```
+- Menu: "Restart host as root" respawns it after a re-sign or crash.
+- Enable "Launch at Login" so the host comes back after reboot.
+- Do not open Parsec.app manually; a second parsecd instance conflicts.
+- A setuid bit on the binary does not work: Parsec exits when it detects setugid().
+- A system LaunchDaemon (root, no sudo) also fails: no WindowServer session,
+  screen capture returns zero displays.
 
-Then `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/tv.parsec.www.host.plist`.
-Do not open Parsec.app manually afterwards — the agent owns the process, and a
-second instance would conflict. A setuid bit on the binary does not work: Parsec
-exits when it detects setugid().
+Requires passwordless sudo for `/Applications/Parsec.app/Contents/MacOS/parsecd`.
 
 The app does not change the Parsec host app or the Parsec client apps. It needs
 no Screen Recording permission, because it never captures pixels.

@@ -1,5 +1,6 @@
 import SwiftUI
 import ServiceManagement
+import ApplicationServices
 
 // Shared observable state for the menu UI. Built once on the main thread.
 final class AppModel: ObservableObject {
@@ -79,6 +80,26 @@ final class AppModel: ObservableObject {
 
         refreshSync()
         firstRunSignatureCheck()
+
+        // One-time input-privilege request: parsecd runs as root under this app,
+        // so it inherits ParsecResync's Accessibility grant (Android touch needs it).
+        let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(axOpts)
+
+        ensureRootHost()
+    }
+
+    // Parsec's HID manager only opens for root; this app supervises the host so
+    // the TCC-responsible process is ParsecResync, not a bare sudo.
+    private func ensureRootHost() {
+        guard env.parsecdPID() == nil else { return }
+        env.spawnRootHost()
+        note("Started Parsec host as root.")
+    }
+
+    func restartHostAsRoot() {
+        restartParsec()
+        note("Restarting Parsec host as root.")
     }
 
     // MARK: - First run / re-sign (PLAN sections 7 and 14)
@@ -160,11 +181,13 @@ final class AppModel: ObservableObject {
     }
 
     private func restartParsec() {
-        if env.parsecdPID() == nil {
-            _ = env.run("/usr/bin/open", ["-a", "Parsec"])
-        } else {
-            // launchd respawns parsecd with the new binary (proven behavior).
+        if env.parsecdPID() != nil {
             _ = env.run("/usr/bin/pkill", ["-x", "parsecd"])
+        }
+        // Nothing respawns parsecd for us anymore; spawn it as root after the
+        // old instance is gone.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.env.spawnRootHost()
         }
     }
 
@@ -295,6 +318,7 @@ struct MenuContentView: View {
         }
         Divider()
         Button("Reload config") { model.reloadConfigNow() }
+        Button("Restart host as root") { model.restartHostAsRoot() }
         Button(model.resignNeeded ? "Re-sign parsecd (needed)" : "Re-sign parsecd") {
             model.performResign(admin: true)
         }
