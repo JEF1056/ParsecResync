@@ -23,6 +23,24 @@ ParsecResync closes this gap:
    paused; nothing is started or resumed automatically. Chrome needs a one-time
    setting: View > Developer > "Allow JavaScript from Apple Events".
 
+## Running the Parsec host as root (Android touch fix)
+
+Parsec's host daemon (`parsecd`) cannot open the HID manager as an ordinary user
+(`IOHIDManagerOpen` fails with `kIOReturnNotPrivileged`), which kills touch input
+from Android clients. Run it as root via a login LaunchAgent that elevates with
+sudo (requires passwordless sudo for that binary):
+
+```xml
+~/Library/LaunchAgents/tv.parsec.www.host.plist
+  ProgramArguments: /usr/bin/sudo /Applications/Parsec.app/Contents/MacOS/parsecd
+  RunAtLoad + KeepAlive: true
+```
+
+Then `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/tv.parsec.www.host.plist`.
+Do not open Parsec.app manually afterwards — the agent owns the process, and a
+second instance would conflict. A setuid bit on the binary does not work: Parsec
+exits when it detects setugid().
+
 The app does not change the Parsec host app or the Parsec client apps. It needs
 no Screen Recording permission, because it never captures pixels.
 
