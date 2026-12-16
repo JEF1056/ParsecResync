@@ -147,13 +147,15 @@ enum Policy {
             // Exact cap-size match: rank by hz preference, then scaled.
             mode = rankedBest(exactPool, hzHint: hzHint)
         } else {
-            // Nearest aspect ratio at size <= cap; ties toward the smaller size; then scaled preference.
+            // Nearest aspect ratio at size <= cap; on a tie, the largest mode,
+            // which is the one closest to the client's request; then scaled preference.
+            // Picking the smallest instead sent a 5K client to a 1440p host's 640x360.
             mode = candidates.min(by: { a, b in
                 let da = (abs(Double(a.w) / Double(a.h) - targetAR) * 1000).rounded()
                 let db = (abs(Double(b.w) / Double(b.h) - targetAR) * 1000).rounded()
                 if da != db { return da < db }
                 let areaA = a.w * a.h, areaB = b.w * b.h
-                if areaA != areaB { return areaA < areaB }
+                if areaA != areaB { return areaA > areaB }
                 return a.scaled && !b.scaled
             })!
         }

@@ -84,13 +84,19 @@ func policyTests(fixtureList: String) {
         let plan = Policy.plan(display: main, detected: nil, rule: DeviceRule(action: .force(w: 320, h: 240, hz: nil)))
         check(plan == nil, "320x240 below every fixture mode (smallest is 400x300)")
     }
-    runTest("Policy: aspect tie breaks toward the smaller size") {
+    runTest("Policy: aspect tie breaks toward the largest size") {
         // Cap 1100x800 excludes an exact match; 640x360 and 1024x576 both have
-        // AR 1.778 vs target 1.996 -> equal distance -> smaller area wins.
+        // AR 1.778 vs target 1.996 -> equal distance -> largest area wins.
         let detected = DetectedResolution(width: 2156, height: 1080, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: DeviceRule(action: .cap(w: 1100, h: 800)))
         guard let plan else { check(false, "plan produced"); return }
-        checkEqual([plan.resW, plan.resH], [640, 360], "smaller mode wins the tie")
+        checkEqual([plan.resW, plan.resH], [1024, 576], "larger mode wins the tie")
+    }
+    runTest("Policy: 5K client on a 1440p host gets the largest 16:9 mode, not 640x360") {
+        let detected = DetectedResolution(width: 5120, height: 2880, refresh: 60)
+        let plan = Policy.plan(display: main, detected: detected, rule: nil)
+        guard let plan else { check(false, "plan produced"); return }
+        checkEqual([plan.resW, plan.resH], [3840, 2160], "largest supported mode")
     }
     runTest("Policy: targetDisplays conf pin vs every display") {
         checkEqual(Policy.targetDisplays(in: displays, configUUID: second.persistentID).map(\.persistentID),
