@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- ParsecResync: Parsec-style isometric extruded slab in Parsec's colors.
-       Red front slab with screen hole, blue back slab = depth wall, red
-       resize double-arrow in the screen. -->
-  <rect width="512" height="512" rx="112" fill="#F4F5F6"/>
+  <!-- ParsecResync: dark tile (dark-mode safe), Parsec-style isometric slab in
+       Parsec colors, wide screen hole, white resize arrows gripping the slab
+       corners = what the app does (resize the display per client). -->
+  <rect width="512" height="512" rx="112" fill="#1E2126"/>
   <g transform="translate(11,-102) skewY(26.565)">
     <!-- back slab (depth) -->
     <rect x="160" y="100" width="210" height="230" rx="44" fill="#189EFF"/>
@@ -12,4 +12,10 @@
     <rect x="150" y="205" width="150" height="96" rx="16" fill="#189EFF"/>
     <rect x="162" y="217" width="126" height="72" rx="10" fill="#F4F5F6"/>
   </g>
+  <!-- top-left resize arrow -->
+  <line x1="96" y1="96" x2="152" y2="152" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round"/>
+  <polygon points="76,76 149,93 93,149" fill="#FFFFFF"/>
+  <!-- bottom-right resize arrow -->
+  <line x1="360" y1="360" x2="416" y2="416" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round"/>
+  <polygon points="436,436 363,419 419,363" fill="#FFFFFF"/>
 </svg>
