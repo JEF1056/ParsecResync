@@ -97,6 +97,14 @@ enum Resigner {
         chmod 755 "\(parsecdPath)"
         chown root:wheel "\(parsecdPath)"
         rm -f "$TMP"
+        # The root host's TCC ScreenCapture row pins parsecd's cdhash (root runs
+        # parsecd, so its grants live in /var/root's TCC.db). Re-sign changes the
+        # hash; a stale pin means no capture and a client that drops. Repin to
+        # the new hash so no Allow click is needed after an update.
+        NEWHASH=$(/usr/bin/codesign -dvvv "\(parsecdPath)" 2>&1 | /usr/bin/awk -F= '/^CDHash=/{print $2}')
+        if [ -n "$NEWHASH" ]; then
+          /usr/bin/sqlite3 /var/root/Library/"Application Support"/com.apple.TCC/TCC.db "INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, csreq, last_modified) VALUES ('kTCCServiceScreenCapture', '\(parsecdPath)', 0, 2, 4, 1, x'FADE0C0000000000280000000100000014$NEWHASH', strftime('%s','now'));"
+        fi
         # The system TCC ScreenCapture entry pins parsecd's cdhash. Re-sign or a
         # Parsec update changes the hash, the pin goes stale, and the root host
         # loses screen capture (repeated prompts, no video). Reset forces one
@@ -105,16 +113,19 @@ enum Resigner {
         """
     }
 
-    // Runs the re-sign. `admin: true` routes through one osascript password
-    // dialog (PLAN section 14: never more than one dialog during first run).
-    // Returns an error message on failure, nil on success.
+    // Runs the re-sign. Passwordless sudo (a README requirement) keeps
+    // ParsecResync as the TCC-responsible process, so the one-time App
+    // Management prompt sticks. NOT `osascript ... with administrator
+    // privileges`: that routes through SecurityAgent/authtrampoline, a
+    // platform binary with no App Management grant and prompting denied, so
+    // its root shell gets EPERM copying into /Applications/Parsec.app.
     @discardableResult
-    static func resign(parsecdPath: String, admin: Bool) -> String? {
+    static func resign(parsecdPath: String) -> String? {
         let script: String
         do { script = try resignScript(parsecdPath: parsecdPath) } catch {
             return error.localizedDescription
         }
-        if let err = runShell(script: script, admin: admin) { return err }
+        if let err = runShell(script: script) { return err }
         // Verify (PLAN section 7 step 5).
         if signatureState(at: parsecdPath) == .okAdhoc { return nil }
         return "re-sign finished but signature check did not show adhoc. Restore backup if parsecd fails to start."
@@ -122,35 +133,26 @@ enum Resigner {
 
     // If the signed binary fails to start (SIGKILL / OS_REASON_EXEC), restore
     // the backup. `cp` over an existing file keeps its owner and mode.
-    static func restoreBackup(parsecdPath: String, admin: Bool) -> String? {
+    static func restoreBackup(parsecdPath: String) -> String? {
         guard FileManager.default.fileExists(atPath: backupURL.path) else {
             return "no backup at \(backupURL.path)"
         }
         let script = "cp '\(backupURL.path)' '\(parsecdPath)' && chmod 755 '\(parsecdPath)'"
-        return runShell(script: script, admin: admin)
+        return runShell(script: script)
     }
 
-    // Runs a shell script directly or through one osascript password dialog.
-    // Returns nil on success, an error message otherwise.
-    static func runShell(script: String, admin: Bool) -> String? {
-        let proc = Process()
-        if admin {
-            proc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-            // AppleScript string literal: escape backslash, quote, then newline.
-            let quoted = script
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-                .replacingOccurrences(of: "\n", with: "\\n")
-            proc.arguments = ["-e", "do shell script \"\(quoted)\" with administrator privileges"]
-        } else {
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("parsecresync-\(UUID().uuidString).sh")
-            do { try script.write(to: tmp, atomically: true, encoding: .utf8) } catch {
-                return "could not write script: \(error.localizedDescription)"
-            }
-            proc.executableURL = URL(fileURLWithPath: "/bin/sh")
-            proc.arguments = [tmp.path]
+    // Runs a shell script as root via passwordless sudo. Returns nil on success.
+    static func runShell(script: String) -> String? {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("parsecresync-\(UUID().uuidString).sh")
+        do { try script.write(to: tmp, atomically: true, encoding: .utf8) } catch {
+            return "could not write script: \(error.localizedDescription)"
         }
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
+        // -n: fail fast with a clear error instead of waiting for a password
+        // this headless context can never type.
+        proc.arguments = ["-n", "/bin/sh", tmp.path]
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe
@@ -159,7 +161,8 @@ enum Resigner {
         proc.waitUntilExit()
         if proc.terminationStatus != 0 {
             return "command failed (exit \(proc.terminationStatus)): " +
-                String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                String(decoding: out, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) +
+                " (passwordless sudo required — see README)"
         }
         return nil
     }

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- ParsecResync: Material-flat mark. Charcoal tile, white display outline,
+       outward corner arrows (resize), one parsec-orange arrow, play-triangle
+       negative space in the screen. -->
+  <rect width="512" height="512" rx="112" fill="#1E2228"/>
+  <!-- monitor body -->
+  <rect x="128" y="152" width="256" height="168" rx="24" fill="none" stroke="#FFFFFF" stroke-width="24"/>
+  <!-- stand -->
+  <rect x="232" y="336" width="48" height="40" fill="#FFFFFF"/>
+  <rect x="184" y="376" width="144" height="24" rx="12" fill="#FFFFFF"/>
+  <!-- play triangle negative space (Parsec nod) -->
+  <path d="M232 196 L300 236 L232 276 Z" fill="#1E2228"/>
+  <!-- top-left resize arrow (white) -->
+  <line x1="112" y1="112" x2="176" y2="176" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
+  <polygon points="88,88 156,100 100,156" fill="#FFFFFF"/>
+  <!-- bottom-right resize arrow (parsec orange) -->
+  <line x1="336" y1="336" x2="400" y2="400" stroke="#F06414" stroke-width="24" stroke-linecap="round"/>
+  <polygon points="424,424 356,412 412,356" fill="#F06414"/>
+</svg>

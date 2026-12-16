@@ -42,8 +42,8 @@ final class SessionMachine {
     static let orphanTimeout: TimeInterval = 300               // 5 minutes without activity
     // Parsec starts its screen-capture stream ~1 s after connect and needs it
     // fully up before a mode change; switching earlier stalls the capture and
-    // the client sees no video. 3 s lets the encoder initialize first.
-    static let forceApplyDelay: TimeInterval = 3.0
+    // the client sees no video. 1.5 s leaves the encoder a half-second margin.
+    static let forceApplyDelay: TimeInterval = 1.5
 
     init(config: AppConfig, env: SystemEnv, store: StateStore) {
         self.config = config

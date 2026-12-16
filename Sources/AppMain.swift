@@ -41,7 +41,7 @@ final class AppModel: ObservableObject {
         env.parsecdPath = config.parsecdPath
         machine = SessionMachine(config: config, env: env, store: store)
         machine.onChange = { [weak self] in self?.refreshSync() }
-        machine.onNeedResign = { [weak self] in self?.performResign(admin: true) }
+        machine.onNeedResign = { [weak self] in self?.performResign() }
 
         // Orphaned applied state from a crash/reboot (edge case 14.1).
         machine.recoverOnLaunch()
@@ -83,25 +83,28 @@ final class AppModel: ObservableObject {
         refreshSync()
         firstRunSignatureCheck()
 
-        // One-time input-privilege request: parsecd runs as root under this app,
-        // so it inherits ParsecResync's Accessibility grant (Android touch needs it).
+        // One-time input-privilege request: the stock user host inherits this
+        // app's Accessibility grant context for injection prompts.
         let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(axOpts)
 
         ensureRootHost()
     }
 
-    // Parsec's HID manager only opens for root; this app supervises the host so
-    // the TCC-responsible process is ParsecResync, not a bare sudo.
+    // Stock Parsec runs the host as the logged-in user; this app supervises it
+    // so a crashed or missing host comes back without user action.
     private func ensureRootHost() {
         guard env.parsecdPID() == nil else { return }
-        env.spawnRootHost()
-        note("Started Parsec host as root.")
+        // Clear strays (root leftovers from the old design, duplicates) first:
+        // two parsecds fight over input and the remote cursor jams.
+        _ = env.run("/usr/bin/pkill", ["-f", env.parsecdPath])
+        env.spawnUserHost()
+        note("Started Parsec host.")
     }
 
     func restartHostAsRoot() {
         restartParsec()
-        note("Restarting Parsec host as root.")
+        note("Restarting Parsec host.")
     }
 
     // MARK: - First run / re-sign (PLAN sections 7 and 14)
@@ -114,14 +117,15 @@ final class AppModel: ObservableObject {
             note("Parsec not found at \(env.parsecdPath). Set parsecd_path in config.json if it moved.")
             refreshSync()
         case .originalSigned:
-            // One admin dialog covers copy + sign + move (edge case 14).
-            performResign(admin: true)
+            // Stock Developer ID parsecd is fine: lldb scans run via sudo -n,
+            // no re-sign needed.
+            refreshSync()
         case .okAdhoc, .unknown:
             refreshSync()
         }
     }
 
-    func performResign(admin: Bool) {
+    func performResign() {
         guard Resigner.signatureState(at: env.parsecdPath) != .missing else {
             note("Parsec not found at \(env.parsecdPath). Nothing to re-sign.")
             return
@@ -129,7 +133,7 @@ final class AppModel: ObservableObject {
         resignNeeded = false
         let path = env.parsecdPath
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let error = Resigner.resign(parsecdPath: path, admin: admin)
+            let error = Resigner.resign(parsecdPath: path)
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {
@@ -139,7 +143,7 @@ final class AppModel: ObservableObject {
                 } else {
                     self.note("parsecd re-signed. Restarting Parsec so the new binary takes effect.")
                     self.restartParsec()
-                    self.verifyParsecStarted(admin: admin, attempt: 0)
+                    self.verifyParsecStarted(attempt: 0)
                 }
                 self.refreshSync()
             }
@@ -152,7 +156,7 @@ final class AppModel: ObservableObject {
     // original in place so Parsec keeps running.
     // shortcut: verifies process presence only; PLAN's me_rate registration log
     // line is not checked — upgrade if users report a running-but-unregistered parsecd.
-    private func verifyParsecStarted(admin: Bool, attempt: Int) {
+    private func verifyParsecStarted(attempt: Int) {
         let path = env.parsecdPath
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
             guard let self else { return }
@@ -161,8 +165,8 @@ final class AppModel: ObservableObject {
                 self.note("parsecd did not start after re-sign; restoring the backup and redoing the re-sign.")
             }
             DispatchQueue.global(qos: .userInitiated).async {
-                _ = Resigner.restoreBackup(parsecdPath: path, admin: admin)
-                let error = attempt == 0 ? Resigner.resign(parsecdPath: path, admin: admin) : nil
+                _ = Resigner.restoreBackup(parsecdPath: path)
+                let error = attempt == 0 ? Resigner.resign(parsecdPath: path) : nil
                 DispatchQueue.main.async {
                     if let error {
                         self.note("Re-sign redo failed: \(error)")
@@ -170,7 +174,7 @@ final class AppModel: ObservableObject {
                         self.machine.markDegraded("Re-sign declined or failed; config rules only.")
                     } else if attempt == 0 {
                         self.restartParsec()
-                        self.verifyParsecStarted(admin: admin, attempt: 1)
+                        self.verifyParsecStarted(attempt: 1)
                     } else {
                         self.note("parsecd still will not start after re-sign; restored the original binary.")
                         self.resignNeeded = true
@@ -183,13 +187,13 @@ final class AppModel: ObservableObject {
     }
 
     private func restartParsec() {
-        if env.parsecdPID() != nil {
-            _ = env.run("/usr/bin/pkill", ["-x", "parsecd"])
-        }
-        // Nothing respawns parsecd for us anymore; spawn it as root after the
-        // old instance is gone.
+        // -f with the full path: -x parsecd would also kill macOS's own
+        // CoreParsec daemon.
+        _ = env.run("/usr/bin/pkill", ["-f", env.parsecdPath])
+        // Nothing respawns parsecd for us anymore; spawn it after the old
+        // instance is gone.
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.env.spawnRootHost()
+            self?.env.spawnUserHost()
         }
     }
 
@@ -318,9 +322,9 @@ struct MenuContentView: View {
         }
         Divider()
         Button("Reload config") { model.reloadConfigNow() }
-        Button("Restart host as root") { model.restartHostAsRoot() }
+        Button("Restart host") { model.restartHostAsRoot() }
         Button(model.resignNeeded ? "Re-sign parsecd (needed)" : "Re-sign parsecd") {
-            model.performResign(admin: true)
+            model.performResign()
         }
         Toggle("Launch at Login", isOn: Binding(
             get: { model.launchAtLogin },

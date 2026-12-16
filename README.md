@@ -2,6 +2,8 @@
 
 Per-client display resolution for the Parsec **host** on macOS.
 
+![logo](docs/logo.svg)
+
 ## What the app does
 
 The Parsec host streams one Mac display. Parsec never changes the display
@@ -23,33 +25,39 @@ ParsecResync closes this gap:
    paused; nothing is started or resumed automatically. Chrome needs a one-time
    setting: View > Developer > "Allow JavaScript from Apple Events".
 
-## Running the Parsec host as root (Android touch fix)
+## The Parsec host runs as you (stock setup)
 
-Parsec's host daemon (`parsecd`) cannot open the HID manager as an ordinary user
-(`IOHIDManagerOpen` fails with `kIOReturnNotPrivileged`), which kills touch input
-from Android clients. ParsecResync therefore supervises the host: it starts
-`parsecd` via passwordless sudo and keeps it as its child, so the TCC-responsible
-process is ParsecResync itself. Grant ParsecResync the Accessibility prompt once
-(shown on first launch); parsecd inherits that grant for HID, and one Screen
-Recording "Allow" click covers screen/audio capture.
+ParsecResync supervises the stock Parsec host: `parsecd` runs as your user,
+started by Parsec.app or by the app's watchdog. No root, no re-sign, no TCC
+surgery. TCC grants for `tv.parsec.www` live in your user database and survive
+Parsec updates.
 
-- Menu: "Restart host as root" respawns it after a re-sign or crash.
-- Enable "Launch at Login" so the host comes back after reboot.
-- Do not open Parsec.app manually; a second parsecd instance conflicts.
+Two one-time host-side steps make Android touch and capture work:
+
+1. **Virtual USB driver:** Parsec settings → Host tab → "Parsec Virtual USB" →
+   install the driver link. Without it, touch input from Android clients dies
+   (`mty_hid` finds no virtual device).
+2. **Permissions for Parsec.app** (System Settings → Privacy & Security):
+   Screen Recording and Accessibility. One Allow each.
+
+ParsecResync itself needs no Screen Recording permission: it never captures
+pixels. It runs one privileged command: `sudo -n lldb` for size detection
+(stock parsecd is Developer ID signed and blocks user-level attach). One
+sudoers line covers it:
+
+```
+yourname ALL=(root) NOPASSWD: /usr/bin/lldb
+```
+
+- Menu: "Restart host" respawns parsecd after a crash.
+- Enable "Launch at Login" so the app comes back after reboot. Keep Parsec's
+  own login item on: it is the normal way the host starts. The app clears a
+  stray duplicate instance when it starts the host.
 - A setuid bit on the binary does not work: Parsec exits when it detects setugid().
 - A system LaunchDaemon (root, no sudo) also fails: no WindowServer session,
   screen capture returns zero displays.
 
-Requires passwordless sudo for `/Applications/Parsec.app/Contents/MacOS/parsecd`.
-
-After every Parsec update (or re-sign), macOS shows one Screen Recording prompt
-for Parsec while the host runs as root: click **Allow** once. The system TCC
-grant pins the old binary's hash, so a stale grant means no video and a prompt
-every 1.5 s until you reset it. The re-sign step resets the pin for you; the
-one Allow click then sticks until the next Parsec update.
-
-The app does not change the Parsec host app or the Parsec client apps. It needs
-no Screen Recording permission, because it never captures pixels.
+The app does not change the Parsec host app or the Parsec client apps.
 
 Default behavior:
 
@@ -68,37 +76,31 @@ You can override any device in `config.json` (see Configuration below).
 
 ## Install
 
-1. Download `ParsecResync.zip` from the
+1. Install the dependencies: `brew install displayplacer`.
+2. Add the sudoers line above (one line, scoped to lldb).
+3. Download `ParsecResync.zip` from the
    [releases page](https://github.com/JEF1056/ParsecResync/releases). Unzip it.
-2. Move `ParsecResync.app` to `/Applications`. Do this before the first launch:
+4. Move `ParsecResync.app` to `/Applications`. Do this before the first launch:
    Launch at Login needs a stable path.
-3. Start the app for the first time:
+5. Start the app for the first time:
    - In Finder, right-click (or Control-click) `ParsecResync.app`. Click
      **Open**. Then click **Open** again in the dialog.
    - If macOS blocks the app, open **System Settings** → **Privacy & Security**.
      Scroll down to the **Security** section. Click **Open Anyway** next to the
-     message about ParsecResync. Then click **Open Anyway** in the confirmation
-     dialog. Enter your password or use Touch ID if asked.
-4. On first run, the app checks the `parsecd` binary inside Parsec. The original
-   binary blocks size detection, so the app re-signs it once. One admin password
-   dialog appears. One dialog covers all the steps: backup, sign, move.
-   - If you click **Cancel**, the app runs in degraded mode. Config rules still
-     work. The menu shows "Re-sign needed". Click the re-sign item in the menu
-     to try again. The app never retries by itself.
-5. Optional: turn on **Launch at Login** in the menu.
+     message about ParsecResync.
+6. One-time Parsec host setup (see above): virtual USB driver + the two
+   Parsec.app permissions.
+7. Optional: turn on **Launch at Login** in the menu.
 
 You are done. The app sits in the menu bar.
 
-## Re-sign after every Parsec update
+## Re-sign (fallback only)
 
-A Parsec update replaces the `parsecd` binary. The new binary is not re-signed.
-Size detection stops until you re-sign again.
-
-- The app checks the signature before every scan, not only at launch.
-- When a re-sign is needed, the menu shows "Action needed".
-- Click the re-sign item in the menu. One admin password dialog appears. Done.
-- If a session is active, the re-sign waits for the last disconnect. The menu
-  shows "Update pending — will re-sign after session".
+Size detection works on the stock Developer ID binary via `sudo -n lldb`. The
+old re-sign pipeline (ad-hoc signature + get-task-allow) is kept as a fallback:
+menu → "Re-sign parsecd". Use it only if sudo lldb scans fail. A Parsec update
+replaces the binary; with the fallback in use you must re-sign again after each
+update. With stock signing you do not.
 
 ## Configuration
 
@@ -169,10 +171,8 @@ re-sign is pending), **Launch at Login**, **Reset state**, **Quit ParsecResync**
 
 - One display change at a time. A second client that joins during an active
   session gets no new change until all clients leave.
-- Detection needs the re-signed parsecd binary. If you restore the original
-  binary, detection stops and config rules apply.
-- Every Parsec update replaces the binary. You must click one re-sign action in
-  the app menu.
+- Detection runs `sudo -n lldb` against the stock parsecd. If the sudoers line
+  is missing, scans fail and config rules apply (degraded mode).
 - The detected size is the client's usable surface, not the panel spec. The
   policy maps it to a standard mode. An exact pixel match is not guaranteed.
   Example: a 2:1 phone gets a 16:9 mode with letterboxing.
@@ -190,16 +190,17 @@ Not in v1:
 - `/Users/Shared/.parsec/log.txt` and `log.1.txt` — read only.
 - Its own files in `~/Library/Application Support/ParsecResync/`: config,
   state, a lock file, and the parsecd backup.
-- `/Applications/Parsec.app/Contents/MacOS/parsecd` — only on re-sign (first
-  run and after Parsec updates).
+- `/Applications/Parsec.app/Contents/MacOS/parsecd` — only on the fallback
+  re-sign. Stock mode never writes to it.
 
-It also runs its bundled `displayplacer` binary to change the display mode.
+It also runs its bundled `displayplacer` binary to change the display mode,
+and `sudo -n lldb` for size detection.
 
-## Keeping parsecd re-signed is harmless
+## Stock signing survives updates
 
-Parsec works normally under the ad-hoc signature. The Screen Recording
-permission for `tv.parsec.www` survives re-signing (verified on macOS). You
-never need to revert to the original binary.
+Parsec updates replace the binary with a fresh Developer ID signature. TCC
+grants for `tv.parsec.www` match by designated requirement, so they survive.
+No re-sign, no Allow click after updates.
 
 ## Uninstall
 

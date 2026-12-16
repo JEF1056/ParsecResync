@@ -350,20 +350,32 @@ func parsecdPIDTests() {
         // Regression: pgrep -x parsecd matches macOS CoreParsec too. After a
         // Parsec restart the new PID is higher, so the wrong process sorted first.
         let psOut = """
-         66297 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
-         71001 /Applications/Parsec.app/Contents/MacOS/parsecd
+         66297 501 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+         71001   0 /Applications/Parsec.app/Contents/MacOS/parsecd
         """
         checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 71001, "Parsec's PID wins")
     }
     runTest("parsecdPID: nil when only CoreParsec runs (Parsec not started)") {
-        let psOut = " 66297 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd\n"
+        let psOut = " 66297 501 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd\n"
         check(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath) == nil, "no false parsecd")
+    }
+    runTest("parsecdPID: user-owned Parsec.app instance is the host") {
+        // v2 stock setup: the host runs as the logged-in user (uid 501).
+        let psOut = " 1844 501 /Applications/Parsec.app/Contents/MacOS/parsecd\n"
+        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 1844, "user instance is the host")
+    }
+    runTest("parsecdPID: stray root instance also matches (pkill clears it first)") {
+        let psOut = """
+         1844 501 /Applications/Parsec.app/Contents/MacOS/parsecd
+         2146   0 /Applications/Parsec.app/Contents/MacOS/parsecd
+        """
+        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 1844, "first match wins")
     }
     runTest("parsecdPID: custom parsecd_path matches by prefix; junk lines skipped") {
         let psOut = """
          not-a-pid-line
-         12345 /opt/custom/parsecd --flag
-          999 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
+         12345   0 /opt/custom/parsecd --flag
+          999 501 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
         """
         checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: "/opt/custom/parsecd"), 12345, "custom path match")
     }

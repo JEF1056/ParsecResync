@@ -118,13 +118,11 @@ final class SystemEnv {
                           stderr: String(decoding: errData, as: UTF8.self))
     }
 
-    // Starts parsecd as root, detached. Parsec's HID manager (Android touch)
-    // only opens with root privileges; spawning from here keeps ParsecResync as
-    // the TCC-responsible process, so its Accessibility grant covers parsecd.
-    func spawnRootHost() {
+    // Starts parsecd as the logged-in user, detached. User-mode is the stock
+    // Parsec setup: TCC grants live in the user's db and survive updates.
+    func spawnUserHost() {
         let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/sudo")
-        proc.arguments = [parsecdPath]
+        proc.executableURL = URL(fileURLWithPath: parsecdPath)
         proc.standardOutput = FileHandle.nullDevice
         proc.standardError = FileHandle.nullDevice
         try? proc.run()
@@ -150,10 +148,10 @@ final class SystemEnv {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         guard !pids.isEmpty else { return nil }
-        // macOS has its own parsecd too (CoreParsec.framework), so the name alone
-        // is ambiguous. Pick the candidate whose executable path is ours; a nil
-        // result then correctly means "Parsec's parsecd is not running".
-        let ps = run("/bin/ps", ["-o", "pid=,command=", "-p", pids.joined(separator: ",")])
+        // The name "parsecd" is ambiguous: macOS has its own (CoreParsec.framework)
+        // and a stray root instance can survive from the old root design. Pick the
+        // Parsec.app instance (uid 0 or 501); CoreParsec never matches the path.
+        let ps = run("/bin/ps", ["-o", "pid=,uid=,command=", "-p", pids.joined(separator: ",")])
         if ps.code == 0 && !ps.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return SystemEnv.selectParsecPID(psOutput: ps.stdout, parsecdPath: parsecdPath)
         }
@@ -161,14 +159,15 @@ final class SystemEnv {
         return Int32(pids[0])
     }
 
-    // Pure: from `ps -o pid=,command=` output, pick the PID whose command points
-    // at our parsecd (path prefix match, or any Parsec.app install).
+    // Pure: from `ps -o pid=,uid=,command=` output, pick the PID whose command
+    // points at our parsecd (path prefix match, or any Parsec.app install).
+    // uid 0 (stray root host) and 501 (stock user host) both count; CoreParsec
+    // is excluded by the path match.
     static func selectParsecPID(psOutput: String, parsecdPath: String) -> Int32? {
         for line in psOutput.split(separator: "\n") {
-            let parts = line.split(separator: " ", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            guard let pid = Int32(parts[0].trimmingCharacters(in: .whitespaces)) else { continue }
-            let cmd = String(parts[1])
+            let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+            guard parts.count == 3, let pid = Int32(parts[0]), parts[1] == "0" || parts[1] == "501" else { continue }
+            let cmd = String(parts[2])
             if cmd.hasPrefix(parsecdPath) || cmd.contains("/Parsec.app/") { return pid }
         }
         return nil
@@ -242,8 +241,10 @@ enum Scanner {
         var args = ["-b", "-p", String(pid)]
         for c in commands { args += ["-o", c] }
         args += ["detach", "quit"]
+        // Stock parsecd is Developer ID signed (no get-task-allow), so the
+        // attach must run as root: sudo -n lldb.
         let env = SystemEnv(displayplacerPath: lldbPath, parsecdPath: "")
-        return env.run(lldbPath, args, timeout: timeout)
+        return env.run("/usr/bin/sudo", ["-n", lldbPath] + args, timeout: timeout)
     }
 
     static func cont(_ pid: Int32) {
