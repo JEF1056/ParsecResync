@@ -1,19 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- ParsecResync: Material-flat mark. Charcoal tile, white display outline,
-       outward corner arrows (resize), one parsec-orange arrow, play-triangle
-       negative space in the screen. -->
-  <rect width="512" height="512" rx="112" fill="#1E2228"/>
-  <!-- monitor body -->
-  <rect x="128" y="152" width="256" height="168" rx="24" fill="none" stroke="#FFFFFF" stroke-width="24"/>
+  <!-- ParsecResync: Material-flat mark, Google-style geometry. Off-white tile,
+       two-tone monitor (charcoal bezel, light screen), chunky teal resize
+       arrows gripping the screen corners. -->
+  <rect width="512" height="512" rx="112" fill="#F4F5F6"/>
+  <!-- monitor bezel -->
+  <rect x="136" y="152" width="240" height="168" rx="24" fill="#23272E"/>
+  <!-- screen -->
+  <rect x="160" y="176" width="192" height="120" rx="12" fill="#F4F5F6"/>
   <!-- stand -->
-  <rect x="232" y="336" width="48" height="40" fill="#FFFFFF"/>
-  <rect x="184" y="376" width="144" height="24" rx="12" fill="#FFFFFF"/>
-  <!-- play triangle negative space (Parsec nod) -->
-  <path d="M232 196 L300 236 L232 276 Z" fill="#1E2228"/>
-  <!-- top-left resize arrow (white) -->
-  <line x1="112" y1="112" x2="176" y2="176" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round"/>
-  <polygon points="88,88 156,100 100,156" fill="#FFFFFF"/>
-  <!-- bottom-right resize arrow (parsec orange) -->
-  <line x1="336" y1="336" x2="400" y2="400" stroke="#F06414" stroke-width="24" stroke-linecap="round"/>
-  <polygon points="424,424 356,412 412,356" fill="#F06414"/>
+  <rect x="236" y="320" width="40" height="36" fill="#23272E"/>
+  <rect x="192" y="356" width="128" height="24" rx="12" fill="#23272E"/>
+  <!-- top-left resize arrow -->
+  <line x1="124" y1="124" x2="172" y2="172" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
+  <polygon points="88,88 161,105 105,161" fill="#12A594"/>
+  <!-- bottom-right resize arrow -->
+  <line x1="340" y1="340" x2="388" y2="388" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
+  <polygon points="424,424 351,407 407,351" fill="#12A594"/>
 </svg>
