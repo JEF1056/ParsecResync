@@ -22,9 +22,10 @@ ParsecResync changes the mode for you:
 5. While a session is live, it holds a power assertion so macOS does not
    idle-sleep the display and lock the screen mid-session.
 6. When a client enters and when the last client leaves, it pauses whatever
-   media is playing (Spotify, IINA, QuickTime, VLC, browser video). Paused
-   media stays paused. The app does not start or resume anything. Chrome needs
-   a one-time setting: View > Developer > "Allow JavaScript from Apple Events".
+   media is playing (Spotify, IINA, QuickTime, VLC, Chrome/YouTube, Safari).
+   This is the macOS now-playing system: one command pauses the app that owns
+   "now playing", including Chrome video. Paused media stays paused. The app
+   does not start or resume anything. No permissions or one-time settings.
 
 ## The Parsec host runs as you
 
@@ -94,14 +95,6 @@ The Parsec-side setup below is already in place for you.
   Without it, touch, mouse and keyboard from a phone do not work.
 - **Permissions for Parsec.app** (System Settings → Privacy & Security):
   Screen Recording and Accessibility. Allow each one.
-
-### Optional: pause Chrome during a session
-
-Chrome video never registers a system media session, so the app pauses it with
-AppleScript instead of MediaRemote. That needs Chrome's View → Developer →
-"Allow JavaScript from Apple Events" setting, plus a one-time macOS Automation
-grant. Without it Chrome keeps playing. Spotify, IINA, QuickTime and VLC still
-pause.
 
 ### If you would rather not double-click
 

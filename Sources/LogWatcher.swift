@@ -2,7 +2,7 @@ import Foundation
 import CoreServices
 
 // Follows log.txt and log.1.txt in every watched directory.
-// FSEvents gives immediacy; a 2 s poll is the safety net (missed events,
+// FSEvents gives immediacy; a 0.125 s poll is the safety net (missed events,
 // directory appearing late, rotation races). Handles truncation/rotation by
 // re-reading from 0 and deduplicating recent lines by hash.
 final class LogWatcher {
@@ -28,9 +28,14 @@ final class LogWatcher {
     var onLines: ([String]) -> Void = { _ in }
 
     private var states: [String: Int] = [:]          // file path -> read offset
+    private var inodes: [String: UInt64] = [:]       // file path -> last-seen inode
     private var recentHashes: [Int] = []             // FIFO order of recentHashesSet
     private var recentHashSet: Set<Int> = []
-    private let hashLimit = 500
+    // Big enough to cover a whole 256 KB replay tail (~4-5k lines), so a log
+    // rotation re-feeds every line already seen and dedups it: no phantom
+    // sessions from old connect lines.
+    private let hashLimit = 8192
+    private let replayTail = 256 * 1024              // bytes of a replaced file to replay
     private var streamRef: FSEventStreamRef?
 
     deinit { stop() }
@@ -40,7 +45,11 @@ final class LogWatcher {
         for dir in logDirs {
             for name in Self.fileNames {
                 let path = "\(dir)/\(name)"
-                states[path] = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+                var st = stat()
+                if stat(path, &st) == 0 {
+                    states[path] = Int(st.st_size)
+                    inodes[path] = st.st_ino
+                }
             }
         }
 
@@ -57,7 +66,7 @@ final class LogWatcher {
                 kCFAllocatorDefault, callback, &context,
                 logDirs as CFArray,
                 FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
-                0.4, UInt32(kFSEventStreamCreateFlagNone)) else { return }
+                0.1, UInt32(kFSEventStreamCreateFlagNone)) else { return }
         streamRef = stream
         FSEventStreamSetDispatchQueue(stream, DispatchQueue.main)
         FSEventStreamStart(stream)
@@ -77,12 +86,20 @@ final class LogWatcher {
         for dir in logDirs {
             for name in Self.fileNames {
                 let path = "\(dir)/\(name)"
-                guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else {
+                var st = stat()
+                guard stat(path, &st) == 0 else {
                     states[path] = nil
+                    inodes[path] = nil
                     continue
                 }
+                let size = Int(st.st_size)
                 var offset = states[path] ?? 0
-                if size < offset { offset = 0 }          // truncated or rotated
+                if st.st_ino != inodes[path] || size < offset {
+                    // Replaced (rotation) or truncated: replay only the recent tail,
+                    // so the whole old log does not spawn phantom sessions.
+                    offset = max(0, size - replayTail)
+                }
+                inodes[path] = st.st_ino
                 guard size > offset else { states[path] = offset; continue }
 
                 guard let handle = FileHandle(forReadingAtPath: path) else { continue }
@@ -116,18 +133,22 @@ final class LogWatcher {
         if !fresh.isEmpty { onLines(fresh) }
     }
 
-    // Last N lines of log.txt for the launch-time session resume (edge case 14.6).
-    // Uses the first watched directory that has a log.txt.
+    // Last N lines across log.1.txt + log.txt for the launch-time session resume
+    // (edge case 14.6). Merged in chronological order so a session that connected
+    // just before a rotation is still found. Uses the first watched directory
+    // that has any lines.
     func recentLogLines(count: Int = 200) -> [String] {
         for dir in logDirs {
-            let lines = recentLogLines(dir: dir, count: count)
-            if !lines.isEmpty { return lines }
+            var lines: [String] = []
+            for name in Self.fileNames.reversed() {   // log.1.txt (older) then log.txt
+                lines += recentLogLines(path: "\(dir)/\(name)", count: count)
+            }
+            if !lines.isEmpty { return Array(lines.suffix(count)) }
         }
         return []
     }
 
-    private func recentLogLines(dir: String, count: Int) -> [String] {
-        let path = "\(dir)/log.txt"
+    private func recentLogLines(path: String, count: Int) -> [String] {
         guard let handle = FileHandle(forReadingAtPath: path) else { return [] }
         defer { try? handle.close() }
         let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0

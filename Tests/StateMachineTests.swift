@@ -242,7 +242,7 @@ func stateMachineTests(fixtureList: String) {
         check(f.machine.applied == nil, "nothing applied")
     }
 
-    // A full-range scan outlasts the tick spacing (67-82 s vs ticks at 10/25/45/75),
+    // A full-range scan outlasts the tick spacing (88 s vs ticks every 2 s),
     // so ticks that land inside a running scan must be skipped: two lldb attaches
     // on one process collide.
     runTest("SM: a tick during an in-flight scan is skipped") {
@@ -250,11 +250,11 @@ func stateMachineTests(fixtureList: String) {
         var pending: [() -> Void] = []
         f.env.scanExecutor = { pending.append($0) }     // defer instead of inline
         f.machine.feed(pixelConnect)
-        checkEqual(f.scheduled.count, 5, "four retries plus the final attempt")
+        checkEqual(f.scheduled.count, 45, "forty-four band scans plus the final wide attempt")
 
-        f.scheduled.min { $0.delay < $1.delay }!.work() // t+10 scan starts
+        f.scheduled.min { $0.delay < $1.delay }!.work() // t+0.1 scan starts
         checkEqual(pending.count, 1, "first scan started")
-        f.scheduled.min { $0.delay < $1.delay }!.work() // t+25 lands mid-scan
+        f.scheduled.min { $0.delay < $1.delay }!.work() // t+2.1 lands mid-scan
         checkEqual(pending.count, 1, "second tick skipped while the first scan runs")
 
         pending.removeFirst()()
@@ -274,6 +274,28 @@ func stateMachineTests(fixtureList: String) {
         check(f.machine.warnings.contains { $0.contains("changed a display") }, "menu notes the kept choice")
         check(f.machine.applied == nil, "state cleared anyway")
         checkEqual(f.currentMode(), "1920x1080@60", "user's mode untouched")
+    }
+
+    runTest("SM: flapping keeps the first clean capture (era restore)") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        f.fireAll()
+        checkEqual(f.currentMode(), "1280x720@60", "applied 720p")
+
+        f.machine.feed(pixelDisconnect)
+        checkEqual(f.currentMode(), "2560x1440@100", "first restore is clean")
+
+        // Display left mid-transition at 60 Hz — mini's stuck state. A fresh
+        // capture here would lock every later restore into hz:60.
+        f.setCurrent("2560x1440@60")
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        f.fireAll()
+        f.machine.feed(pixelDisconnect)
+        checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 4,
+                   "both restores reused the first clean capture")
+        checkEqual(f.currentMode(), "2560x1440@100", "display back at 100 Hz")
     }
 
     runTest("SM: launch recovery restores stuck orphaned state (edge 14.1)") {
@@ -345,7 +367,7 @@ func stateMachineTests(fixtureList: String) {
         setenv("FAKE_DP_EXIT", "1", 1)                  // first apply attempt fails
         f.machine.feed(pixelConnect)
         f.scanQueue = [pixelDetected]
-        // Run only the first scan (t+10): apply attempt 0 fails and schedules a retry.
+        // Run only the first scan (t+0.1): apply attempt 0 fails and schedules a retry.
         f.scheduled.sort { $0.delay < $1.delay }
         f.scheduled.removeFirst().work()
         checkEqual(f.setCalls(containing: "res:1280x720").count, 2, "attempt 0 ran and failed")
@@ -385,6 +407,21 @@ func stateMachineTests(fixtureList: String) {
         f.machine.tickOrphans()
         checkEqual(f.machine.sessions.count, 0, "stuck session dropped after orphanTimeout")
         check(f.wakeLocks.last == false, "wake lock released")
+    }
+
+    runTest("SM: degraded clears after a later successful detection") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        f.machine.feed("[I 2026-12-14 10:00:05] MysteryDevice#42 connected.")
+        f.scanQueue = []                       // every scan returns nil
+        f.fireAll()
+        check(f.machine.degraded, "degraded after failed scans")
+
+        f.machine.feed("[I 2026-12-14 10:20:00] MysteryDevice#42 disconnected.")
+        f.machine.feed(pixelConnect)
+        f.scanQueue = [pixelDetected]
+        f.fireAll()
+        check(!f.machine.degraded, "degraded cleared once detection works again")
+        checkEqual(f.machine.status, SessionMachine.Status.applied, "status applied, not degraded")
     }
 
     runTest("SM: applied session survives orphan tick while idle") {

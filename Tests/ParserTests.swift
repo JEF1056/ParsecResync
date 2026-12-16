@@ -61,6 +61,43 @@ func logWatcherTests() {
         watcher.poll()
         check(got.contains { $0.hasSuffix("connected.") }, "connect line found in the second dir")
     }
+    // The rotation bug: log.1.txt is a different file after rotation. Reading
+    // it from byte 0 (or a stale offset) replayed the whole old log and every
+    // unpaired connect line became a phantom session.
+    runTest("LogWatcher: rotation replays only the recent tail of log.1.txt") {
+        let fm = FileManager.default
+        let dir = NSTemporaryDirectory() + "pr-rot-\(ProcessInfo.processInfo.processIdentifier)"
+        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        // 8000 connect lines (~350 KB): only the last 256 KB may replay.
+        var old = ""
+        for i in 0..<8000 { old += "[I 2026-12-15 10:00:00] Old#\(i) connected.\n" }
+        try? old.write(toFile: "\(dir)/log.txt", atomically: true, encoding: .utf8)
+
+        let watcher = LogWatcher()
+        watcher.logDirs = [dir]
+        var got: [String] = []
+        watcher.onLines = { got = $0 }
+        watcher.start()   // seeds the offset at EOF of the old file
+        // Rotation: the old log moves to log.1.txt, a fresh log.txt appears.
+        try? fm.moveItem(atPath: "\(dir)/log.txt", toPath: "\(dir)/log.1.txt")
+        try? "[I 2026-12-15 11:00:00] New#1 connected.\n".write(toFile: "\(dir)/log.txt", atomically: true, encoding: .utf8)
+        watcher.poll()
+        check(got.contains { $0.contains("New#1 connected.") }, "new log line delivered")
+        check(!got.contains { $0.contains("Old#0 connected.") }, "ancient history not replayed")
+        check(got.contains { $0.contains("Old#7999 connected.") }, "recent tail of the old log replayed")
+    }
+    runTest("LogWatcher: recentLogLines merges log.1.txt with log.txt after rotation") {
+        let fm = FileManager.default
+        let dir = NSTemporaryDirectory() + "pr-rot2-\(ProcessInfo.processInfo.processIdentifier)"
+        try? fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try? "[I 2026-12-15 10:00:00] Old#1 connected.\n".write(toFile: "\(dir)/log.1.txt", atomically: true, encoding: .utf8)
+        try? "[I 2026-12-15 11:00:00] noise only\n".write(toFile: "\(dir)/log.txt", atomically: true, encoding: .utf8)
+        let watcher = LogWatcher()
+        watcher.logDirs = [dir]
+        let lines = watcher.recentLogLines(count: 200)
+        check(lines.contains { $0.contains("Old#1 connected.") }, "connect line found in log.1.txt")
+        check(lines.contains { $0.contains("noise only") }, "log.txt lines kept too")
+    }
 }
 
 // MARK: - MemoryJSON

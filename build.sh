@@ -81,10 +81,42 @@ else
   echo "WARNING: displayplacer not found; the app falls back to a system copy." >&2
 fi
 
-# 4. Ad-hoc sign: embedded binary first, then the bundle.
+# 3b. memscan: root memory reader for parsecd via task_for_pid + vm_read.
+# It does not stop parsecd, so scans cause no client-visible stall.
+clang -O2 -o "$APP_DIR/Contents/Resources/memscan" memscan.c
+
+# 3c. MediaRemoteAdapter.framework: the system-level media pause. macOS 15.4+
+# gates direct MRMediaRemote access to com.apple.* bundle ids, so the app runs
+# the MR call inside /usr/bin/perl (com.apple.perl), which the daemon trusts.
+# One "send 1" pauses whatever owns now playing: Spotify, Music, QuickTime,
+# IINA, Safari, and Chrome/YouTube. Vendored from ungive/mediaremote-adapter.
+MRA="vendor/mediaremote-adapter"
+FW="$APP_DIR/Contents/Resources/MediaRemoteAdapter.framework"
+mkdir -p "$FW"
+clang -dynamiclib -fobjc-arc -fvisibility=default -target "$(uname -m)-apple-macos14.0" \
+  -I"$MRA/include" -I"$MRA/src" \
+  "$MRA"/src/adapter/*.m "$MRA"/src/private/MediaRemote.m "$MRA"/src/utility/*.m \
+  -framework Foundation -framework AppKit -framework UniformTypeIdentifiers \
+  -install_name "@rpath/MediaRemoteAdapter.framework/MediaRemoteAdapter" \
+  -o "$FW/MediaRemoteAdapter"
+cat > "$FW/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>MediaRemoteAdapter</string>
+<key>CFBundleIdentifier</key><string>com.vandenbe.MediaRemoteAdapter</string>
+<key>CFBundlePackageType</key><string>FMWK</string>
+<key>CFBundleVersion</key><string>0.9.1</string>
+</dict></plist>
+PLIST
+cp "$MRA/bin/mediaremote-adapter.pl" "$APP_DIR/Contents/Resources/"
+codesign -s - --force "$FW"
+
+# 4. Ad-hoc sign: embedded binaries first, then the bundle.
 if [ -f "$APP_DIR/Contents/Resources/displayplacer" ]; then
   codesign -s - --force "$APP_DIR/Contents/Resources/displayplacer"
 fi
+codesign -s - --force "$APP_DIR/Contents/Resources/memscan"
 codesign -s - --force "$APP_DIR"
 
 # 5. Zip for distribution. Install.command is the double-click installer:

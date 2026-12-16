@@ -1,48 +1,29 @@
 import Foundation
 
-// Pauses whatever app currently owns the system media session — Spotify, IINA,
-// browser video, QuickTime, anything that registers now-playing info. MediaRemote
-// is a private framework, so reach it through dlopen/dlsym instead of linking.
+// System-level media pause through the now-playing daemon (MediaRemote).
 //
-// The pause is query-then-command, never a blind toggle: an already-paused or
-// stopped session is left alone and nothing is ever started by accident.
+// macOS 15.4+ gates direct MRMediaRemote access to processes whose bundle id
+// starts with com.apple. and carries the now-playing read entitlements, so an
+// ordinary app's reads come back empty and its sends silently no-op. The fix
+// (ungive/mediaremote-adapter, vendored) runs the MR call inside Apple's
+// signed /usr/bin/perl, which macOS identifies as com.apple.perl and the
+// daemon trusts. One "send 1" (kMRPause) pauses whatever owns now playing:
+// Spotify, Apple Music, QuickTime, IINA, Safari — and Chrome/YouTube, which
+// does register a media session (the old "Chrome never registers" note was
+// wrong; verified live on macOS 27.3).
+//
+// No TCC prompts, no per-app AppleScript, no Chrome JS toggle.
 enum MediaPauser {
+    static let kMRPause: Int32 = 1
 
-    // Chrome videos never register a system media session here, so MediaRemote
-    // cannot see them. Pause every tab's media elements directly instead.
-    // Needs Chrome > View > Developer > "Allow JavaScript from Apple Events"
-    // (one-time). The `is running` guard keeps connect from launching Chrome.
-    static let chromePauseScript = """
-    if application "Google Chrome" is running then
-      tell application "Google Chrome"
-        repeat with w in windows
-          repeat with t in tabs of w
-            try
-              execute t javascript "document.querySelectorAll('video,audio').forEach(e=>{if(!e.paused)e.pause()})"
-            end try
-          end repeat
-        end repeat
-      end tell
-    end if
-    """
-
-    // Spotify's AppleScript bridge is slow but `pause` is idempotent: it never
-    // resumes an already-paused player. Bounded by the caller's timeout.
-    static let spotifyPauseScript = """
-    if application "Spotify" is running then
-      tell application "Spotify" to pause
-    end if
-    """
-
-    // Pause the session MediaRemote targets, unconditionally. The query that
-    // used to gate this lied whenever several apps held sessions at once
-    // (Chrome playing, other players idle -> reported not playing). A bare
-    // pause command can never start playback, so dropping the gate is safe.
-    static func pauseSystemSession() {
-        guard let h = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_LAZY),
-              let sendSym = dlsym(h, "MRMediaRemoteSendCommand") else { return }
-        defer { dlclose(h) }
-        let sendFn = unsafeBitCast(sendSym, to: (@convention(c) (Int32, UnsafeRawPointer?) -> Int32).self)
-        _ = sendFn(1, nil)   // kMRPauseCommand; verified live (0=play, 2=toggle)
+    // The /usr/bin/perl argv that pauses the now-playing app, or nil when the
+    // bundled adapter is missing (then pausing is skipped, never guessed).
+    static func pauseArguments() -> [String]? {
+        let res = Bundle.main.resourcePath ?? ""
+        let script = res + "/mediaremote-adapter.pl"
+        let framework = res + "/MediaRemoteAdapter.framework"
+        guard FileManager.default.fileExists(atPath: framework + "/MediaRemoteAdapter"),
+              FileManager.default.isReadableFile(atPath: script) else { return nil }
+        return [script, framework, "send", String(kMRPause)]
     }
 }

@@ -26,19 +26,34 @@ final class SessionMachine {
     private(set) var warnings: [String] = []
     private(set) var degraded = false          // config-rules-only mode (scans keep failing)
     private var scanInFlight = false           // a scan takes up to 150 s; ticks that land inside it are skipped
+    // persistentID -> pre-session mode, captured on the first apply of an app
+    // launch and reused by every later apply. Re-capturing mid-flap (rapid
+    // connect/disconnect cycles) is how a restore once locked a display into
+    // 60 Hz instead of its usual 100 Hz: the capture caught the display
+    // mid-transition. The era survives restores so flapping always restores
+    // to the first, clean capture; only "Reset state" clears it.
+    private var eraRestore: [String: String] = [:]
 
     var config: AppConfig
     let env: SystemEnv
     let store: StateStore
     var onChange: (() -> Void)?
 
-    static let scanDelays: [TimeInterval] = [10, 25, 45, 75]   // retries (PLAN section 6)
+    // Retries (PLAN section 6). memscan does not stop parsecd and takes ~0.25 s,
+    // so ticks run every 2 s with no client-visible stall: the first tick fires
+    // at t+0.1 s and catches a client whose size is already in memory (often it
+    // is, from the previous session with the same client); later ticks catch a
+    // size that lands in memory during the connect handshake.
+    static let scanDelays: [TimeInterval] = Array(stride(from: 0.1, through: 88.0, by: 2.0))
     static let fullScanDelay: TimeInterval = 90
     static let orphanTimeout: TimeInterval = 300               // 5 minutes without activity
-    // Parsec starts its screen-capture stream ~1 s after connect and needs it
-    // fully up before a mode change; switching earlier stalls the capture and
-    // the client sees no video. 1.5 s leaves the encoder a half-second margin.
-    static let forceApplyDelay: TimeInterval = 1.5
+    // Apply ~0.05 s after the connect line is seen; the media pause runs in
+    // parallel (SystemEnv.pauseMedia is async). The mode switch itself takes
+    // ~0.7-0.9 s of GPU time, so it lands at ~0.9 s — just before Parsec's
+    // encoder starts (~1 s after connect), which is the clean side of the
+    // race. The old 1.5 s margin was lldb-era calibration; memscan does not
+    // freeze parsecd. Verify with a real client session.
+    static let forceApplyDelay: TimeInterval = 0.05
 
     init(config: AppConfig, env: SystemEnv, store: StateStore) {
         self.config = config
@@ -59,6 +74,7 @@ final class SessionMachine {
         sessionLive = live
         env.setSessionActive(live)
         env.pauseMedia()
+        Diag.log("media paused (live=\(live))")
         return true
     }
 
@@ -74,6 +90,7 @@ final class SessionMachine {
     }
 
     private func handleConnect(ident: String, name: String) {
+        Diag.log("connect seen \(ident)")
         if let idx = sessions.firstIndex(where: { $0.ident == ident }) {
             // Duplicate connect line for a live session (seen in real logs): refresh only.
             sessions[idx].lastActivity = env.now()
@@ -156,10 +173,13 @@ final class SessionMachine {
         // lldb can take up to 150 s: run it off the main thread and re-check
         // every guard when the result lands (edge 14.3: the client may have
         // left, or another scan may have applied, while this one ran).
+        let t0 = env.now()
+        Diag.log("scan start wide=\(lastAttempt)")
         scanInFlight = true
         env.scanOnceAsync(wide: lastAttempt) { [weak self] detected in
             guard let self else { return }
             self.scanInFlight = false
+            Diag.log("scan done wide=\(lastAttempt) detected=\(detected.map { "\($0.width)x\($0.height)" } ?? "nil") after \(Int(self.env.now().timeIntervalSince(t0)))s")
             guard let idx = self.sessions.firstIndex(where: { $0.ident == ident }) else { return }
             guard self.applied == nil else { return }
             guard !self.sessions[idx].scanDone else { return }
@@ -206,9 +226,15 @@ final class SessionMachine {
         }
         var plans: [ApplyPlan] = []
         for display in targets {
-            if let plan = Policy.plan(display: display, detected: detected, rule: session.rule) {
-                plans.append(plan)
+            guard let plan = Policy.plan(display: display, detected: detected, rule: session.rule) else { continue }
+            var p = plan
+            if let era = eraRestore[display.persistentID] {
+                p = ApplyPlan(applyArg: plan.applyArg, resW: plan.resW, resH: plan.resH,
+                              hz: plan.hz, restoreCmd: era)
+            } else {
+                eraRestore[display.persistentID] = plan.restoreCmd
             }
+            plans.append(p)
         }
         if plans.isEmpty {
             if case .keep = session.rule?.action { return [] }   // keep: silent by design
@@ -224,6 +250,7 @@ final class SessionMachine {
     }
 
     private func commitApply(plans: [ApplyPlan], detected: DetectedResolution?, ident: String, attempt: Int) {
+        Diag.log("apply start attempt=\(attempt)")
         // One displayplacer call carries every display's command.
         let result = env.run(env.displayplacerPath, plans.map(\.applyArg), timeout: 20)
         if result.code == 0 {
@@ -254,6 +281,11 @@ final class SessionMachine {
                                detected: detected)
         sessions[idx].scanDone = true
         sessions[idx].needsRescan = false
+        if detected != nil { degraded = false }   // detection proved working again
+        Diag.log("applied \(primary.resW)x\(primary.resH)@\(primary.hz) for \(ident)")
+        // The mode change relayouts every window and YouTube Shorts autoplay
+        // re-fires on relayout. Pause Chrome again once the resize has landed.
+        env.schedule(0.4) { [weak self] in self?.env.pauseChrome() }
         persist()
         onChange?()
     }
@@ -298,8 +330,10 @@ final class SessionMachine {
 
     private func restore(args: [String]) {
         let result = env.run(env.displayplacerPath, args, timeout: 20)
+        Diag.log("restore code=\(result.code) args=\(args)")
         if result.code == 0 {
             self.applied = nil
+            env.schedule(0.4) { [weak self] in self?.env.pauseChrome() }   // restore relayouts too
             persist()
             onChange?()
             return
@@ -387,6 +421,7 @@ final class SessionMachine {
             if !args.isEmpty { _ = env.run(env.displayplacerPath, args, timeout: 20) }
         }
         self.applied = nil
+        self.eraRestore.removeAll()
         sessions.removeAll()
         syncSessionState()
         warnings.removeAll()

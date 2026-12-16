@@ -65,6 +65,11 @@ run it.
 
 - lldb attaches to the stock Developer ID parsecd only as root. The app runs
   `sudo -n lldb` (section 7). No re-sign, no `get-task-allow` needed.
+- Since 2026-12-15 the primary scan is the bundled `memscan` (also `sudo -n`):
+  task_for_pid + vm_read read parsecd's live memory WITHOUT stopping it, so
+  scans cause no client-visible stall and ticks run back-to-back. Hit
+  addresses are NOT stable across time (buffers move), so every scan re-finds.
+  The lldb path is the fallback when memscan exits 2.
 - Search cost, measured on two Apple Silicon Macs:
   - Malloc-zone band (`0x4000000000`–`0x8000000000`): ~5–6 s.
   - Full heap (`0x100000000`–`0x7fffffffffff`): ~68–88 s.

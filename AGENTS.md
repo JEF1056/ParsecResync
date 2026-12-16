@@ -55,7 +55,7 @@ ssh <host> 'sudo rm -rf /Applications/ParsecResync.app
 sudo cp -R /path/to/ParsecResync.app /Applications/
 sudo chown -R "$(stat -f%Su /dev/console)":admin /Applications/ParsecResync.app
 sudo xattr -dr com.apple.quarantine /Applications/ParsecResync.app
-printf "%s ALL=(root) NOPASSWD: /usr/bin/lldb\n" "$(stat -f%Su /dev/console)" | sudo tee /etc/sudoers.d/parsecresync >/dev/null
+printf "%s ALL=(root) NOPASSWD: /usr/bin/lldb, /Applications/ParsecResync.app/Contents/Resources/memscan\n" "$(stat -f%Su /dev/console)" | sudo tee /etc/sudoers.d/parsecresync >/dev/null
 sudo chmod 0440 /etc/sudoers.d/parsecresync
 sudo chown root:wheel /etc/sudoers.d/parsecresync'
 ```
@@ -107,8 +107,6 @@ These need a GUI and cannot be scripted:
 - **Virtual USB driver**, only if mouse, keyboard or touch do not work in a
   session. Parsec settings → Host tab → "Parsec Virtual USB". Without it
   `mty_hid_create` fails and no input arrives.
-- **Chrome pause**, optional. Chrome → View → Developer → "Allow JavaScript
-  from Apple Events". Without it Chrome keeps playing during a session.
 
 ## Notes
 
@@ -120,5 +118,11 @@ These need a GUI and cannot be scripted:
 - The host runs as the logged-in user, never as root. A root parsecd gets
   attributed to this app by tccd and its TCC requests are denied silently.
 - `displayplacer` is bundled in the app. The target needs no Homebrew.
+- The media pause is bundled too: `MediaRemoteAdapter.framework` plus
+  `mediaremote-adapter.pl` (vendored from ungive/mediaremote-adapter, BSD-3).
+  macOS 15.4+ gates direct MediaRemote to `com.apple.*` bundle ids, so the app
+  runs the MR call inside `/usr/bin/perl` (`com.apple.perl`), which the
+  now-playing daemon trusts. One command pauses whatever owns now playing,
+  Chrome/YouTube included. No TCC prompts, no per-app AppleScript.
 - Config lives at `~/Library/Application Support/ParsecResync/config.json`.
   It is optional. See `docs/CONFIG.md`.

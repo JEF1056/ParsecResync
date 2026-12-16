@@ -76,13 +76,21 @@ final class SystemEnv {
 
     func pauseMedia() {
         if let mediaPauser { mediaPauser(); return }
-        MediaPauser.pauseSystemSession()
-        // AppleScript round-trips (Chrome has ~15 tabs, Spotify's bridge is slow):
-        // keep them off the main thread and bounded by timeouts.
+        pauseNowPlaying()
+    }
+
+    // After a mode change the relayout re-triggers YouTube autoplay, so pause
+    // again once the resize has landed. Same system-level command as above.
+    func pauseChrome() {
+        pauseNowPlaying()
+    }
+
+    // Async: the apply timer must not wait on the perl round-trip. One command
+    // pauses whatever owns now playing (see MediaPauser).
+    private func pauseNowPlaying() {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self else { return }
-            _ = self.run("/usr/bin/osascript", ["-e", MediaPauser.chromePauseScript], timeout: 30)
-            _ = self.run("/usr/bin/osascript", ["-e", MediaPauser.spotifyPauseScript], timeout: 8)
+            guard let self, let args = MediaPauser.pauseArguments() else { return }
+            _ = self.run("/usr/bin/perl", args, timeout: 15)
         }
     }
 
@@ -204,32 +212,51 @@ enum Scanner {
 
     // Two ranges. The narrow one covers where Apple Silicon puts the malloc
     // zones, which is where Parsec's client config lives on every Mac measured
-    // (0x71... to 0x76...). It takes ~6 s. The wide one covers the whole heap
-    // and takes ~68 s, and only runs on the final attempt: a long scan freezes
-    // parsecd, and the client reads that stall as a slow network.
+    // (0x71... to 0x76...). The wide one covers the whole heap and only runs
+    // on the final attempt (~70 s of scanning).
     // MemoryJSON.extract rejects static key tables and zero templates by
     // content, so neither range needs an address filter.
+    //
+    // memscan reads live memory through task_for_pid + vm_read: parsecd keeps
+    // running during the scan, so the client never sees a stall. The lldb path
+    // below freezes parsecd for the whole scan and is only a fallback for when
+    // memscan errors (exit 2: task port, missing binary).
     static func scan(pid: Int32, wide: Bool) -> DetectedResolution? {
-        let range = wide ? "0x100000000 0x7fffffffffff" : "0x4000000000 0x8000000000"
+        let start = wide ? "0x100000000" : "0x4000000000"
+        let end = wide ? "0x7fffffffffff" : "0x8000000000"
         let timeout: TimeInterval = wide ? 150 : 30
-        // Proven template (PLAN section 6); the whole memory-find command is one -o argument.
-        let findCmd = "memory find -s \"resolutionX\\\":\" -c 40 \(range)"
-        let r = runLldb(pid: pid, command: findCmd, timeout: timeout)
+        let needle = "resolutionX\":"
+        let memscan = (Bundle.main.resourcePath ?? "") + "/memscan"
+        let rm = env.run("/usr/bin/sudo", ["-n", memscan, String(pid), start, end, needle,
+                                           wide ? "regions" : "brute"], timeout: timeout)
+        if rm.code == 0 || rm.code == 1 {   // hits found / none yet: both are normal results
+            return MemoryJSON.extract(from: parseHexDump(rm.stdout))
+        }
+        // lldb fallback. Proven template (PLAN section 6); the whole
+        // memory-find command is one -o argument.
+        let findCmd = "memory find -s \"resolutionX\\\":\" -c 40 \(start) \(end)"
+        let r = runLldb(pid: pid, commands: [findCmd], timeout: timeout)
         cont(pid)
         let hits = hitAddresses(r.stdout)
-        for addr in hits.prefix(6) {
+        guard !hits.isEmpty else { return nil }
+        // Read every hit in ONE lldb attach. The real config can sit behind a
+        // dozen zero-template hits (ml-2: hits 1-10 are x=0 templates, the
+        // config is hit 11), so capping at a few hits made scans fail.
+        var readCmds: [String] = []
+        for addr in hits {
             // Read addr-128 .. addr+384 per PLAN section 6 step 2.
-            let start = max(addr - 128, 0)
-            let readCmd = "memory read -f x -s1 -c 512 \(String(format: "0x%llx", start))"
-            let r2 = runLldb(pid: pid, command: readCmd, timeout: min(timeout, 60))
-            cont(pid)
-            if let res = MemoryJSON.extract(from: parseHexDump(r2.stdout)) { return res }
+            let readStart = max(addr - 128, 0)
+            readCmds.append("memory read -f x -s1 -c 512 \(String(format: "0x%llx", readStart))")
         }
-        return nil
+        let r2 = runLldb(pid: pid, commands: readCmds, timeout: min(timeout, 60))
+        cont(pid)
+        return MemoryJSON.extract(from: parseHexDump(r2.stdout))
     }
 
-    private static func runLldb(pid: Int32, command: String, timeout: TimeInterval) -> ProcResult {
-        let args = ["-b", "-p", String(pid), "-o", command, "detach", "quit"]
+    private static func runLldb(pid: Int32, commands: [String], timeout: TimeInterval) -> ProcResult {
+        var args = ["-b", "-p", String(pid)]
+        for command in commands { args += ["-o", command] }
+        args += ["detach", "quit"]
         // Stock parsecd is Developer ID signed (no get-task-allow), so the
         // attach must run as root: sudo -n lldb.
         return env.run("/usr/bin/sudo", ["-n", lldbPath] + args, timeout: timeout)

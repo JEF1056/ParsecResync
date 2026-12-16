@@ -21,11 +21,18 @@ final class AppModel: ObservableObject {
     var machine: SessionMachine!
     var watcher: LogWatcher?
     private var configReloader: ConfigReloader!
+    private var napToken: NSObjectProtocol?
 
     private init() {}
 
     func bootstrap() {
         guard env == nil else { return }
+        // No App Nap: the log watcher's timer is the heartbeat of the whole app,
+        // and a menu-bar-only (LSUIElement) process gets its timers throttled
+        // when napped. Hold an activity token for the app's lifetime.
+        napToken = ProcessInfo.processInfo.beginActivity(
+            options: .userInitiatedAllowingIdleSystemSleep,
+            reason: "Following the Parsec log for session changes")
         // Single instance (edge case 14.5).
         guard store.acquireLock() else {
             note("Another copy of ParsecResync is already running.")
@@ -63,7 +70,7 @@ final class AppModel: ObservableObject {
             self?.machine.updateConfig(config, error: error)
         }
         configReloader = reloader
-        let pollTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+        let pollTimer = Timer.scheduledTimer(withTimeInterval: 0.125, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.watcher?.poll()
             self.configReloader.check()
@@ -72,10 +79,8 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.machine.tickOrphans()
             // Watchdog: respawn a crashed parsecd without user action.
-            // Skip it when Parsec is not installed. Otherwise it would try
-            // to start a missing binary every 30 seconds.
-            if FileManager.default.fileExists(atPath: self.env.parsecdPath),
-               self.env.parsecdPID() == nil { self.ensureHostRunning() }
+            // ensureHostRunning skips a missing Parsec install on its own.
+            self.ensureHostRunning()
         }
         RunLoop.main.add(pollTimer, forMode: .common)
         RunLoop.main.add(orphanTimer, forMode: .common)
@@ -143,7 +148,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Menu actions
 
-    func resetState() { machine.resetState(); note("State reset.") ; refreshSync() }
+    func resetState() { machine.resetState(); note("State reset.") }
 
     func toggleLaunchAtLogin() {
         let service = SMAppService.mainApp
