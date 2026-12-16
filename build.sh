@@ -44,6 +44,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
     <string>$VERSION</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>LSUIElement</key>
     <true/>
     <key>LSMinimumSystemVersion</key>
@@ -55,6 +57,11 @@ cat > "$APP_DIR/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+
+# 2b. App icon (assets/AppIcon.icns, generated from docs/logo.svg).
+if [ -f assets/AppIcon.icns ]; then
+  cp assets/AppIcon.icns "$APP_DIR/Contents/Resources/"
+fi
 
 # 3. Embed the displayplacer binary (MIT) so target Macs need no Homebrew.
 DP_SRC="/opt/homebrew/Cellar/displayplacer/1.4.0/bin/displayplacer"
