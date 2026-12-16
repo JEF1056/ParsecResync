@@ -4,19 +4,10 @@ import Foundation
 // and manages the single-instance lock file (PLAN edge cases 14.1 and 14.5).
 final class StateStore {
     struct SavedState: Codable {
-        var displayUUID: String = ""
         var resW: Int = 0
         var resH: Int = 0
         var hz: Int = 0
-        var normalW: Int = 0
-        var normalH: Int = 0
-        var normalHz: Int = 0
         var restoreCmd: String = ""
-        var detectedWidth: Int? = nil
-        var detectedHeight: Int? = nil
-        var detectedRefresh: Int? = nil
-        var sessionIds: [String] = []
-        var deferredResign: Bool = false
     }
 
     let dir: URL

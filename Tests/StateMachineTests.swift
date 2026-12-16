@@ -12,7 +12,6 @@ final class MachineFixture {
     var fakeNow = Date()
     var scheduled: [(delay: TimeInterval, work: () -> Void)] = []
     var scanQueue: [DetectedResolution?] = []
-    var needResignFired = false
     var wakeLocks: [Bool] = []
     var mediaPauses = 0
 
@@ -55,7 +54,6 @@ final class MachineFixture {
         var cfg = AppConfig()
         configure?(&cfg)
         machine = SessionMachine(config: cfg, env: env, store: store)
-        machine.onNeedResign = { [weak self] in self?.needResignFired = true }
     }
 
     // Runs every scheduled callback in delay order, including callbacks that
@@ -254,7 +252,7 @@ func stateMachineTests(fixtureList: String) {
         f.setCurrent("1920x1080@60")          // user changes mode in System Settings
         f.machine.feed(pixelDisconnect)
         checkEqual(f.setCalls(containing: "res:2560x1440").count, 0, "no restore over manual choice")
-        check(f.machine.warnings.contains { $0.contains("manually") }, "menu notes the kept choice")
+        check(f.machine.warnings.contains { $0.contains("changed a display") }, "menu notes the kept choice")
         check(f.machine.applied == nil, "state cleared anyway")
         checkEqual(f.currentMode(), "1920x1080@60", "user's mode untouched")
     }
@@ -262,9 +260,7 @@ func stateMachineTests(fixtureList: String) {
     runTest("SM: launch recovery restores stuck orphaned state (edge 14.1)") {
         let f = MachineFixture(fixtureList: fixtureList)
         var saved = StateStore.SavedState()
-        saved.displayUUID = "B2D24922-BAFF-448C-A431-E39A2C833D02"
         saved.resW = 1280; saved.resH = 720; saved.hz = 60
-        saved.normalW = 2560; saved.normalH = 1440; saved.normalHz = 100
         saved.restoreCmd = "id:B2D24922-BAFF-448C-A431-E39A2C833D02 res:2560x1440 hz:100 color_depth:8 scaling:on"
         f.store.saveState(saved)
         f.setCurrent("1280x720@60")           // stuck at the applied mode after a crash
@@ -272,16 +268,14 @@ func stateMachineTests(fixtureList: String) {
         f.machine.recoverOnLaunch()
         checkEqual(f.setCalls(containing: "res:2560x1440 hz:100").count, 1, "restored once")
         checkEqual(f.currentMode(), "2560x1440@100", "display back to normal")
-        check(f.machine.warnings.contains { $0.contains("unexpected exit") }, "noted in menu")
+        check(f.machine.warnings.contains { $0.contains("quit unexpectedly") }, "noted in menu")
         check(f.store.loadState() == nil, "state cleared")
     }
 
     runTest("SM: launch recovery no-op when display already at normal mode") {
         let f = MachineFixture(fixtureList: fixtureList)
         var saved = StateStore.SavedState()
-        saved.displayUUID = "B2D24922-BAFF-448C-A431-E39A2C833D02"
         saved.resW = 1280; saved.resH = 720; saved.hz = 60
-        saved.normalW = 2560; saved.normalH = 1440; saved.normalHz = 100
         saved.restoreCmd = "id:B2D24922-BAFF-448C-A431-E39A2C833D02 res:2560x1440 hz:100 color_depth:8 scaling:on"
         f.store.saveState(saved)
 
@@ -290,24 +284,18 @@ func stateMachineTests(fixtureList: String) {
         check(f.store.loadState() == nil, "state cleared")
     }
 
-    runTest("SM: deferred re-sign fires at last disconnect (edge 14.9)") {
+    runTest("SM: stock Developer ID parsecd still schedules scans on connect") {
+        // Stock parsecd is Developer ID signed and lldb runs via sudo -n, so
+        // no signature check gates the scan schedule.
         let f = MachineFixture(fixtureList: fixtureList)
-        f.env.signatureProvider = { true }    // parsecd needs re-signing
         f.machine.feed(pixelConnect)
-        check(f.machine.deferredResign, "re-sign deferred while session active")
-        check(f.machine.warnings.contains { $0.contains("will re-sign after session") }, "menu notes deferral")
-        checkEqual(f.scheduled.count, 0, "scans skipped while re-sign pending")
-
-        f.machine.feed(pixelDisconnect)
-        check(f.needResignFired, "re-sign triggered at last disconnect")
-        check(!f.machine.deferredResign, "deferral cleared")
+        check(!f.scheduled.isEmpty, "scan schedule started with no signature hook")
     }
 
-    runTest("SM: force rule applies without detection even when re-sign needed") {
+    runTest("SM: force rule applies without detection") {
         let f = MachineFixture(fixtureList: fixtureList) { cfg in
             cfg.devices.append(.init(key: "Pixel", rule: DeviceRule(action: .force(w: 1280, h: 720, hz: 60))))
         }
-        f.env.signatureProvider = { true }
         f.machine.feed("[I 2026-12-14 10:00:05] Pixel 10#999 connected.")
         check(!f.scheduled.isEmpty, "force apply scheduled")
         f.fireAll()
@@ -322,7 +310,7 @@ func stateMachineTests(fixtureList: String) {
         f.scanQueue = [pixelDetected]
         f.fireAll()
         checkEqual(f.setCalls(containing: "res:1280x720").count, 4, "one failed attempt plus one retry, both displays")
-        check(f.machine.warnings.contains { $0.contains("displayplacer failed") }, "warning shown")
+        check(f.machine.warnings.contains { $0.contains("Could not switch to") }, "warning shown")
         check(f.machine.applied != nil, "state kept for Reset state")
 
         setenv("FAKE_DP_EXIT", "0", 1)
@@ -395,8 +383,11 @@ func stateMachineTests(fixtureList: String) {
         f.fireAll()
         check(f.machine.applied != nil, "session mode applied")
 
+        var changes = 0
+        f.machine.onChange = { changes += 1 }
         f.fakeNow = f.fakeNow.addingTimeInterval(301) // idle past orphanTimeout, no restart marker
         f.machine.tickOrphans()
+        checkEqual(changes, 0, "no-op orphan tick does no persist/onChange work")
         checkEqual(f.machine.sessions.count, 1, "applied session protected from orphan drop")
         check(f.machine.applied != nil, "applied state kept until the disconnect line arrives")
     }

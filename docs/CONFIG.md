@@ -21,8 +21,8 @@ Fields:
   If the file is missing → app shows "Parsec not found", no crash.
 - `parsec_log_dir` (string, optional): directory ParsecResync follows for
   `log.txt` / `log.1.txt`. Default `/Users/Shared/.parsec`. Parsec logs under
-  the effective uid's home when run directly: a root-run host (the LaunchAgent
-  setup in README) writes to `/var/root/.parsec` — set this key to match.
+  the home of the account that runs it. A host started as root writes to
+  `/var/root/.parsec`; set this key to match.
 - `display` (string, optional): persistent display UUID to control.
   Empty or absent → every connected display is changed (each display that
   lacks the target mode is skipped with a warning). A UUID pins exactly one

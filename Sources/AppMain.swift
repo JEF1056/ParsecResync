@@ -12,7 +12,6 @@ final class AppModel: ObservableObject {
     @Published var sessionLines: [String] = []
     @Published var appliedLine: String?
     @Published var warnings: [String] = []
-    @Published var resignNeeded = false
     @Published var parsecMissing = false
     @Published var launchAtLogin = false
     @Published var notes: [String] = []
@@ -31,7 +30,7 @@ final class AppModel: ObservableObject {
         guard env == nil else { return }
         // Single instance (edge case 14.5).
         guard store.acquireLock() else {
-            note("Another ParsecResync instance is running. Quitting.")
+            note("Another copy of ParsecResync is already running.")
             DispatchQueue.main.async { exit(0) }
             return
         }
@@ -41,7 +40,6 @@ final class AppModel: ObservableObject {
         env.parsecdPath = config.parsecdPath
         machine = SessionMachine(config: config, env: env, store: store)
         machine.onChange = { [weak self] in self?.refreshSync() }
-        machine.onNeedResign = { [weak self] in self?.performResign() }
 
         // Orphaned applied state from a crash/reboot (edge case 14.1).
         machine.recoverOnLaunch()
@@ -72,118 +70,47 @@ final class AppModel: ObservableObject {
             self.configReloader.check()
         }
         let orphanTimer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
-            self?.machine.tickOrphans()
+            guard let self else { return }
+            self.machine.tickOrphans()
             // Watchdog: respawn a crashed parsecd without user action.
-            if self?.env.parsecdPID() == nil { self?.ensureRootHost() }
+            // Skip it when Parsec is not installed. Otherwise it would try
+            // to start a missing binary every 30 seconds.
+            if FileManager.default.fileExists(atPath: self.env.parsecdPath),
+               self.env.parsecdPID() == nil { self.ensureHostRunning() }
         }
         RunLoop.main.add(pollTimer, forMode: .common)
         RunLoop.main.add(orphanTimer, forMode: .common)
         timers = [pollTimer, orphanTimer]
 
         refreshSync()
-        firstRunSignatureCheck()
+        if !FileManager.default.fileExists(atPath: env.parsecdPath) {
+            parsecMissing = true
+            note("Parsec is not installed at \(env.parsecdPath). If it moved, set parsecd_path in config.json.")
+        }
 
         // One-time input-privilege request: the stock user host inherits this
         // app's Accessibility grant context for injection prompts.
         let axOpts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(axOpts)
 
-        ensureRootHost()
+        ensureHostRunning()
     }
 
     // Stock Parsec runs the host as the logged-in user; this app supervises it
     // so a crashed or missing host comes back without user action.
-    private func ensureRootHost() {
-        guard env.parsecdPID() == nil else { return }
-        // Clear strays (root leftovers from the old design, duplicates) first:
-        // two parsecds fight over input and the remote cursor jams.
+    private func ensureHostRunning() {
+        guard FileManager.default.fileExists(atPath: env.parsecdPath),
+              env.parsecdPID() == nil else { return }
+        // Clear strays first: two parsecds fight over input and the remote
+        // cursor jams.
         _ = env.run("/usr/bin/pkill", ["-f", env.parsecdPath])
         env.spawnUserHost()
-        note("Started Parsec host.")
+        note("Started the Parsec host.")
     }
 
-    func restartHostAsRoot() {
+    func restartHost() {
         restartParsec()
-        note("Restarting Parsec host.")
-    }
-
-    // MARK: - First run / re-sign (PLAN sections 7 and 14)
-
-    private func firstRunSignatureCheck() {
-        let state = Resigner.signatureState(at: env.parsecdPath)
-        switch state {
-        case .missing:
-            parsecMissing = true
-            note("Parsec not found at \(env.parsecdPath). Set parsecd_path in config.json if it moved.")
-            refreshSync()
-        case .originalSigned:
-            // Stock Developer ID parsecd is fine: lldb scans run via sudo -n,
-            // no re-sign needed.
-            refreshSync()
-        case .okAdhoc, .unknown:
-            refreshSync()
-        }
-    }
-
-    func performResign() {
-        guard Resigner.signatureState(at: env.parsecdPath) != .missing else {
-            note("Parsec not found at \(env.parsecdPath). Nothing to re-sign.")
-            return
-        }
-        resignNeeded = false
-        let path = env.parsecdPath
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let error = Resigner.resign(parsecdPath: path)
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if let error {
-                    self.note("Re-sign failed: \(error)")
-                    self.resignNeeded = true
-                    self.machine.markDegraded("Re-sign declined or failed; config rules only.")
-                } else {
-                    self.note("parsecd re-signed. Restarting Parsec so the new binary takes effect.")
-                    self.restartParsec()
-                    self.verifyParsecStarted(attempt: 0)
-                }
-                self.refreshSync()
-            }
-        }
-    }
-
-    // PLAN section 7 steps 5-6 and its failure path: after a re-sign, parsecd
-    // must come back up. If it fails to start (SIGKILL at exec), restore the
-    // backup and redo from step 2 once; if that also fails, leave the working
-    // original in place so Parsec keeps running.
-    // shortcut: verifies process presence only; PLAN's me_rate registration log
-    // line is not checked — upgrade if users report a running-but-unregistered parsecd.
-    private func verifyParsecStarted(attempt: Int) {
-        let path = env.parsecdPath
-        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-            guard let self else { return }
-            guard self.env.parsecdPID() == nil else { return }   // parsecd came back; fine
-            if attempt == 0 {
-                self.note("parsecd did not start after re-sign; restoring the backup and redoing the re-sign.")
-            }
-            DispatchQueue.global(qos: .userInitiated).async {
-                _ = Resigner.restoreBackup(parsecdPath: path)
-                let error = attempt == 0 ? Resigner.resign(parsecdPath: path) : nil
-                DispatchQueue.main.async {
-                    if let error {
-                        self.note("Re-sign redo failed: \(error)")
-                        self.resignNeeded = true
-                        self.machine.markDegraded("Re-sign declined or failed; config rules only.")
-                    } else if attempt == 0 {
-                        self.restartParsec()
-                        self.verifyParsecStarted(attempt: 1)
-                    } else {
-                        self.note("parsecd still will not start after re-sign; restored the original binary.")
-                        self.resignNeeded = true
-                        self.machine.markDegraded("Re-sign failed twice; config rules only.")
-                    }
-                    self.refreshSync()
-                }
-            }
-        }
+        note("Restarting the Parsec host.")
     }
 
     private func restartParsec() {
@@ -195,13 +122,6 @@ final class AppModel: ObservableObject {
         DispatchQueue.global().asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.env.spawnUserHost()
         }
-    }
-
-    // MARK: - Config hot reload (edge case 14.8)
-
-    func reloadConfigNow() {
-        configReloader.reloadNow()
-        note("Config reloaded.")
     }
 
     // MARK: - Launch resume (edge case 14.6)
@@ -249,16 +169,15 @@ final class AppModel: ObservableObject {
         statusLine = machine.statusLine
         statusTooltip = machine.statusTooltip
         warnings = machine.warnings
-        resignNeeded = machine.deferredResign || Resigner.needsResign(at: env.parsecdPath)
-        parsecMissing = Resigner.signatureState(at: env.parsecdPath) == .missing
+        parsecMissing = !FileManager.default.fileExists(atPath: env.parsecdPath)
         launchAtLogin = (SMAppService.mainApp.status == .enabled)
 
         sessionLines = machine.sessions.map(\.ident)
         if let a = machine.applied {
             if let d = a.detected {
-                appliedLine = "Detected \(d.width)x\(d.height) → applied \(a.resW)x\(a.resH)@\(a.hz)"
+                appliedLine = "Detected \(d.width)x\(d.height), applied \(a.resW)x\(a.resH)@\(a.hz)"
             } else {
-                appliedLine = "Applied \(a.resW)x\(a.resH)@\(a.hz) (config rule)"
+                appliedLine = "Applied \(a.resW)x\(a.resH)@\(a.hz) from a config rule"
             }
         } else {
             appliedLine = nil
@@ -321,11 +240,7 @@ struct MenuContentView: View {
             Text(note).foregroundStyle(.secondary)
         }
         Divider()
-        Button("Reload config") { model.reloadConfigNow() }
-        Button("Restart host") { model.restartHostAsRoot() }
-        Button(model.resignNeeded ? "Re-sign parsecd (needed)" : "Re-sign parsecd") {
-            model.performResign()
-        }
+        Button("Restart Parsec host") { model.restartHost() }
         Toggle("Launch at Login", isOn: Binding(
             get: { model.launchAtLogin },
             set: { _ in model.toggleLaunchAtLogin() }))

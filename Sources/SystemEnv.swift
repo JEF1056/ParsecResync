@@ -148,9 +148,8 @@ final class SystemEnv {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         guard !pids.isEmpty else { return nil }
-        // The name "parsecd" is ambiguous: macOS has its own (CoreParsec.framework)
-        // and a stray root instance can survive from the old root design. Pick the
-        // Parsec.app instance (uid 0 or 501); CoreParsec never matches the path.
+        // The name "parsecd" is ambiguous: macOS has its own (CoreParsec.framework).
+        // Pick the Parsec.app instance by path; CoreParsec never matches.
         let ps = run("/bin/ps", ["-o", "pid=,uid=,command=", "-p", pids.joined(separator: ",")])
         if ps.code == 0 && !ps.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return SystemEnv.selectParsecPID(psOutput: ps.stdout, parsecdPath: parsecdPath)
@@ -161,25 +160,17 @@ final class SystemEnv {
 
     // Pure: from `ps -o pid=,uid=,command=` output, pick the PID whose command
     // points at our parsecd (path prefix match, or any Parsec.app install).
-    // uid 0 (stray root host) and 501 (stock user host) both count; CoreParsec
-    // is excluded by the path match.
+    // The uid does not matter: the host may run under any macOS account.
+    // CoreParsec is excluded by the path match.
     static func selectParsecPID(psOutput: String, parsecdPath: String) -> Int32? {
         for line in psOutput.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard parts.count == 3, let pid = Int32(parts[0]), parts[1] == "0" || parts[1] == "501" else { continue }
+            guard parts.count == 3, let pid = Int32(parts[0]) else { continue }
             let cmd = String(parts[2])
             if cmd.hasPrefix(parsecdPath) || cmd.contains("/Parsec.app/") { return pid }
         }
         return nil
     }
-
-    func signatureNeedsResign() -> Bool {
-        if let signatureProvider { return signatureProvider() }   // test hook
-        return Resigner.signatureState(at: parsecdPath) == .originalSigned
-    }
-
-    // Test hook: when set, replaces the real codesign check.
-    var signatureProvider: (() -> Bool)?
 
     // Test hook: wraps how asynchronous scan work is executed. The default runs
     // it on a background queue so lldb (up to 150 s) never blocks the menu UI;

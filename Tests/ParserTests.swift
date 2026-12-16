@@ -260,15 +260,12 @@ func stateStoreTests() {
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("store2-\(UUID().uuidString)")
         let store = StateStore(dir: dir)
         var s = StateStore.SavedState()
-        s.displayUUID = "UUID-1"; s.resW = 1280; s.resH = 720; s.hz = 60
-        s.normalW = 2560; s.normalH = 1440; s.normalHz = 100
+        s.resW = 1280; s.resH = 720; s.hz = 60
         s.restoreCmd = "id:UUID-1 res:2560x1440 hz:100 color_depth:8 scaling:on"
-        s.sessionIds = ["Pixel#1"]
         store.saveState(s)
         let loaded = store.loadState()
-        checkEqual(loaded?.displayUUID, "UUID-1", "uuid round trip")
+        checkEqual(loaded?.resW, 1280, "resW round trip")
         checkEqual(loaded?.restoreCmd, s.restoreCmd, "restore cmd round trip")
-        checkEqual(loaded?.sessionIds, ["Pixel#1"], "sessions round trip")
         store.clearState()
         check(store.loadState() == nil, "cleared")
     }
@@ -280,33 +277,6 @@ func configReloaderTests() {
     func tempConfigURL(_ name: String) -> URL {
         URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("\(name)-\(UUID().uuidString).json")
-    }
-
-    runTest("ConfigReloader: manual reload loads the file even when mtime is unchanged") {
-        let url = tempConfigURL("cfg-reload")
-        try? #"{"parsecd_path": "/first"}"#.write(to: url, atomically: true, encoding: .utf8)
-        var loaded: [String] = []
-        let reloader = ConfigReloader(url: url)
-        reloader.onReload = { cfg, _ in loaded.append(cfg.parsecdPath) }
-
-        reloader.check()                                   // first sighting: baseline only
-        check(loaded.isEmpty, "first check only stamps the baseline")
-
-        // The old bug: nil-ing the baseline made check() re-stamp and return,
-        // so a manual reload never loaded the file. reloadNow must load anyway.
-        reloader.reloadNow()
-        checkEqual(loaded.count, 1, "manual reload loads the file")
-        checkEqual(loaded.last ?? "", "/first", "loaded content is correct")
-
-        reloader.check()                                  // baseline re-stamped: no duplicate
-        checkEqual(loaded.count, 1, "poll does not reload an unchanged file")
-
-        try? #"{"parsecd_path": "/second"}"#.write(to: url, atomically: true, encoding: .utf8)
-        try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(10)],
-                                               ofItemAtPath: url.path)
-        reloader.check()
-        checkEqual(loaded.count, 2, "poll picks up a changed file")
-        checkEqual(loaded.last ?? "", "/second", "new content loaded")
     }
 
     runTest("ConfigReloader: a config file appearing after startup loads on the next poll") {
@@ -330,16 +300,6 @@ func configReloaderTests() {
         checkEqual(loaded.count, 1, "no duplicate load for unchanged file")
     }
 
-    runTest("ConfigReloader: manual reload with an absent file still reports defaults") {
-        let url = tempConfigURL("cfg-absent-reload")
-        var loads = 0
-        var loadError: String? = "unset"
-        let reloader = ConfigReloader(url: url)
-        reloader.onReload = { cfg, err in loads += 1; loadError = err }
-        reloader.reloadNow()
-        checkEqual(loads, 1, "absent file still triggers a load")
-        check(loadError == nil, "absent file is not an error")
-    }
 }
 
 // MARK: - parsecd PID selection (two processes share the name "parsecd")
@@ -371,6 +331,10 @@ func parsecdPIDTests() {
         """
         checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 1844, "first match wins")
     }
+    runTest("parsecdPID: host under a second account (uid 502) still matches") {
+        let psOut = " 4242 502 /Applications/Parsec.app/Contents/MacOS/parsecd\n"
+        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 4242, "any uid counts")
+    }
     runTest("parsecdPID: custom parsecd_path matches by prefix; junk lines skipped") {
         let psOut = """
          not-a-pid-line
@@ -381,25 +345,11 @@ func parsecdPIDTests() {
     }
 }
 
-// MARK: - Resigner script (review fix 3)
+// MARK: - Signature state (the re-sign pipeline is gone; detection stays)
 
 func resignerTests() {
-    runTest("Resign: script keeps root:wheel ownership and mode 755") {
-        // A missing parsecd path is fine: ensureBackup skips non-original binaries.
-        guard let script = try? Resigner.resignScript(parsecdPath: "/nonexistent/parsecd-test") else {
-            check(false, "resignScript threw"); return
-        }
-        check(script.contains("chown root:wheel"), "script chowns to root:wheel")
-        check(script.contains("chmod 755"), "script chmods 755")
-        check(script.contains("set -e"), "script fails fast")
-    }
-    runTest("Resign: entitlements path is a plain filesystem path, not a file:// URL") {
-        // Regression: "\(ent)" interpolated the URL as file:///...%20... and
-        // codesign failed with "cannot read entitlement data" on the live Mac.
-        guard let script = try? Resigner.resignScript(parsecdPath: "/nonexistent/parsecd-test") else {
-            check(false, "resignScript threw"); return
-        }
-        check(!script.contains("file://"), "no file:// URL in script")
-        check(script.contains(Resigner.ent3URL.path), "plain entitlements path present")
+    runTest("SignatureState: missing binary reports missing") {
+        checkEqual(Resigner.signatureState(at: "/nonexistent/parsecd-test"), SignatureState.missing, "missing path")
+        checkEqual(Resigner.appSupportDir.lastPathComponent, "ParsecResync", "app support dir")
     }
 }
