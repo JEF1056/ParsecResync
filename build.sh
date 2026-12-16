@@ -20,7 +20,12 @@ rm -rf "$APP_DIR"
 mkdir -p "$BUILD_DIR" "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
 
 # 1. Compile. MenuBarExtra builds cleanly with plain swiftc + -parse-as-library.
-swiftc -O -parse-as-library Sources/*.swift -o "$BUILD_DIR/$APP_NAME"
+# Set the deployment target explicitly. Without -target, swiftc stamps the
+# build host's OS version into the binary (minos), and LaunchServices then
+# refuses to launch the app on any Mac running an older version — even though
+# Info.plist claims LSMinimumSystemVersion 14.0.
+swiftc -O -parse-as-library -target "$(uname -m)-apple-macos14.0" \
+  Sources/*.swift -o "$BUILD_DIR/$APP_NAME"
 
 # 2. Assemble the bundle.
 cp "$BUILD_DIR/$APP_NAME" "$APP_DIR/Contents/MacOS/$APP_NAME"
