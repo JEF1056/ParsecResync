@@ -1,13 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- ParsecResync: Material Symbols style. One concept (display + resize),
-       bold uniform strokes, two colors: indigo tile, white glyph. -->
-  <rect width="512" height="512" rx="112" fill="#4F46E5"/>
-  <!-- screen frame -->
-  <rect x="112" y="144" width="288" height="200" rx="40" fill="none" stroke="#FFFFFF" stroke-width="40"/>
-  <!-- top-left corner arrow (inside frame, pointing out) -->
-  <line x1="186" y1="218" x2="232" y2="264" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round"/>
-  <polygon points="152,184 210,194 162,242" fill="#FFFFFF"/>
-  <!-- bottom-right corner arrow (inside frame, pointing out) -->
-  <line x1="326" y1="270" x2="280" y2="224" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round"/>
-  <polygon points="360,304 302,294 350,246" fill="#FFFFFF"/>
+  <!-- ParsecResync: Parsec-style isometric extruded slab in Parsec's colors.
+       Red front slab with screen hole, blue back slab = depth wall, red
+       resize double-arrow in the screen. -->
+  <rect width="512" height="512" rx="112" fill="#F4F5F6"/>
+  <g transform="translate(11,-102) skewY(26.565)">
+    <!-- back slab (depth) -->
+    <rect x="160" y="100" width="210" height="230" rx="44" fill="#189EFF"/>
+    <!-- front slab -->
+    <rect x="120" y="140" width="210" height="230" rx="44" fill="#F30038"/>
+    <!-- wide screen hole: blue inner wall + light screen -->
+    <rect x="150" y="205" width="150" height="96" rx="16" fill="#189EFF"/>
+    <rect x="162" y="217" width="126" height="72" rx="10" fill="#F4F5F6"/>
+  </g>
 </svg>
