@@ -198,6 +198,9 @@ final class SystemEnv {
 // process stopped; a hung batch is terminated at the timeout, then continued.
 enum Scanner {
     static let lldbPath = "/usr/bin/lldb"
+    // One env for the two process calls below. displayplacerPath is unused here;
+    // both calls pass an explicit binary path.
+    private static let env = SystemEnv(displayplacerPath: lldbPath, parsecdPath: "")
 
     static func scan(pid: Int32, fullRange: Bool) -> DetectedResolution? {
         let range = fullRange ? "0x100000000 0x7fffffffffff" : "0x70000000000 0x7fffffffffff"
@@ -222,12 +225,10 @@ enum Scanner {
         let args = ["-b", "-p", String(pid), "-o", command, "detach", "quit"]
         // Stock parsecd is Developer ID signed (no get-task-allow), so the
         // attach must run as root: sudo -n lldb.
-        let env = SystemEnv(displayplacerPath: lldbPath, parsecdPath: "")
         return env.run("/usr/bin/sudo", ["-n", lldbPath] + args, timeout: timeout)
     }
 
     static func cont(_ pid: Int32) {
-        let env = SystemEnv(displayplacerPath: "/bin/true", parsecdPath: "")
         _ = env.run("/bin/kill", ["-CONT", String(pid)])
     }
 

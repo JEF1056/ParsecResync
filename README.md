@@ -241,6 +241,5 @@ the app bundle.
 
 ## More information
 
-- [`docs/PLAN-USERMODE.md`](docs/PLAN-USERMODE.md): current design.
-- [`docs/PLAN.md`](docs/PLAN.md): older design.
+- [`docs/PLAN.md`](docs/PLAN.md): design, proven facts, and edge cases.
 - [`docs/CONFIG.md`](docs/CONFIG.md): config schema spec.

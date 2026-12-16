@@ -1,7 +1,7 @@
 # ParsecResync — Implementation Plan
 
-Status: design approved. Ready to build. Updated 2026-12-14.
-Spike history and raw findings: `parsec-mac-resolution.history.md`.
+Status: built and shipped. Updated 2026-12-15. Code comments cite the section
+numbers below.
 This plan uses Simplified Technical English (ASD-STE100).
 
 ## 1. Goal
@@ -61,9 +61,8 @@ run it.
 
 ### Memory scan facts
 
-- lldb (the LLVM debugger) can attach without sudo. Condition: parsecd has
-  the `get-task-allow` entitlement. The original Parsec binary does not have
-  it. The app must re-sign parsecd first (section 7).
+- lldb attaches to the stock Developer ID parsecd only as root. The app runs
+  `sudo -n lldb` (section 7). No re-sign, no `get-task-allow` needed.
 - Search cost, measured on this Mac:
   - High address range only (`0x70000000000`–`0x7fffffffffff`): ~2 s.
   - Full range (`0x100000000`–`0x7fffffffffff`): ~75–82 s.
@@ -77,8 +76,8 @@ run it.
 
 ### Parsecd lifecycle
 
-- Parsecd runs headless under launchd (parent PID = 1). There is no GUI
-  process while hosting (`app_silent=true`).
+- Parsecd runs as the logged-in user, spawned by Parsec.app or by this app's
+  watchdog. There is no GUI process while hosting (`app_silent=true`).
 - `open -a Parsec` starts it reliably. This is the only reliable launch path
   we found.
 - Parsecd can restart without warning, even mid-session. Observed twice.
@@ -91,9 +90,26 @@ run it.
 
 - ParsecResync itself needs no screen-recording permission. It never captures
   pixels. It only reads a log file and runs commands.
-- The Screen Recording grant for `tv.parsec.www` survives re-signing of
-  parsecd (verified). Sessions stream under both the original and the ad-hoc
-  signature.
+- TCC grants for `tv.parsec.www` live in the user database and match by
+  designated requirement, so they survive Parsec updates. No re-sign, no
+  re-grant.
+- One sudoers line gives passwordless `/usr/bin/lldb`. `install.sh` writes it.
+- tccd attributes parsecd's TCC requests to the responsible process. A
+  sudo-spawned parsecd shows up as `io.github.jef1056.parsecresync` and gets a
+  silent deny. A user-spawned parsecd shows up as `tv.parsec.www`. So the host
+  runs as the user, and only the lldb attach runs as root.
+
+### Input (mouse, keyboard, touch)
+
+- parsecd injects input through `mty_hid`, whose match dict targets the Parsec
+  Virtual USB Adapter. Without the adapter, `mty_hid_create` fails with
+  `kIOReturnNoDevice` (0xE00002E2) and no input arrives at all. TCC is not
+  involved. The adapter is a one-time install in Parsec host settings.
+- `mty_hid_create` failures also appear on healthy starts. They are benign
+  Windows-gamepad subsystem noise, not the input killer.
+- parsecd injects phone taps as mouse clicks. macOS touch accommodations never
+  fire during a Parsec session. Lowering the resolution is the only lever that
+  makes taps easier (section 5).
 
 ### Dead ends (do not retry)
 
@@ -108,7 +124,7 @@ run it.
 
 ## 3. App design
 
-The app has seven parts:
+The app has six parts:
 
 1. **Log watcher.** Follows `/Users/Shared/.parsec/log.txt` and `log.1.txt`
    with FSEvents (the macOS file-change system). Parses session lines.
@@ -117,18 +133,19 @@ The app has seven parts:
    Triggers actions. Saves state to
    `~/Library/Application Support/ParsecResync/state.json`. This lets the
    app recover after its own crash.
-3. **Memory scanner.** Runs lldb against parsecd. Finds the config JSON.
-   Extracts `resolutionX`, `resolutionY`, `refreshRate` (section 6).
+3. **Memory scanner.** Runs `sudo -n lldb` against parsecd. Finds the config
+   JSON. Extracts `resolutionX`, `resolutionY`, `refreshRate` (section 6).
 4. **Policy layer.** Maps detected geometry to a display mode (section 5).
    Applies rules from `config.json`.
 5. **Action engine.** Runs the embedded `displayplacer` binary. Sets modes.
    Restores modes.
-6. **Re-sign helper.** Checks the parsecd signature. Re-signs it after a
-   Parsec update (section 7).
-7. **Menu bar UI.** Shows status, active sessions, detected size vs applied
-   size. Menu items: Reload config, Launch at Login, Reset state, Quit.
+6. **Menu bar UI.** Shows status, active sessions, detected size vs applied
+   size. Menu items: Restart Parsec host, Launch at Login, Reset state, Quit.
 
-No dylib injection. No LaunchAgent. No sudo.
+The app also supervises parsecd: a watchdog restarts it after a crash, and a
+power assertion keeps the display awake during a session.
+
+No dylib injection. No LaunchAgent. No root host.
 
 ## 4. Behavior spec
 
@@ -156,7 +173,7 @@ No dylib injection. No LaunchAgent. No sudo.
   users report stuck states.)
 - Scan fails (parsecd gone, lldb error, no JSON): apply conf rules for the
   device name. Show a warning in the menu. `shortcut:` conf-only fallback;
-  upgrade to re-sign + rescan prompts if failures become frequent.
+  upgrade to a rescan prompt if failures become frequent.
 - Parsecd exits after the last disconnect: normal. State is already cleared.
 
 ### Concurrent sessions
@@ -259,46 +276,27 @@ lldb -b -p <pid>
 
 Then send `kill -CONT <pid>`.
 
-## 7. Re-signing parsecd
+## 7. Attach as root, no re-sign
 
-Why: lldb attach needs `get-task-allow`. The original binary lacks it.
+Why: lldb attach to a Developer ID binary needs root. The stock parsecd has no
+`get-task-allow`, so a user-level attach fails. Root attaches to anything.
 
-User decision (2026-12-14): parsecd stays re-signed permanently. Never
-revert to the original binary. The app performs the re-sign during its
-guided first-run setup — no manual steps from the user. Robustness against
-Parsec updates: the signature check runs before every scan schedule; a
-needed re-sign is deferred to the last disconnect (section 14, item 9).
+One sudoers line, written by `install.sh`:
 
-When: first app run, and after every Parsec update. Detect the need with
-`codesign -dvv`: re-signed = `flags=0x2(adhoc)` + `TeamIdentifier=not set`;
-original = Developer ID + `flags=0x10000(runtime)`.
+```
+yourname ALL=(root) NOPASSWD: /usr/bin/lldb
+```
 
-Recipe (proven; follow exactly):
+The file must be mode `0440` and owned `root:wheel`. Sudo ignores a sudoers.d
+file with looser permissions.
 
-1. If no backup exists, copy the original binary to
-   `~/Library/Application Support/ParsecResync/parsecd.original`. Never back
-   up an ad-hoc binary.
-2. Make a FRESH copy: `cp parsecd.original <tmpfile>`. Repeated `codesign -f`
-   on the same file corrupts it (the process gets SIGKILL at exec).
-3. Sign the fresh copy ONCE:
-   `codesign -f -s - --identifier tv.parsec.www --entitlements ent3.plist <tmpfile>`
-   `ent3.plist` holds exactly three keys, all true:
-   `com.apple.security.get-task-allow`,
-   `com.apple.security.cs.allow-dyld-environment-variables`,
-   `com.apple.security.cs.disable-library-validation`.
-   Do NOT add team-prefixed keys (`application-identifier`,
-   `com.apple.developer.*`). They are kill-prone.
-4. Move the signed file over `/Applications/Parsec.app/Contents/MacOS/parsecd`.
-   Keep owner `root:wheel` and mode 755. Use sudo if needed.
-5. Verify: `codesign -dvv` shows `flags=0x2(adhoc)`.
-6. Restart Parsec with `open -a Parsec`. Verify registration: log line
-   `BG: me_rate set to ... after successful /me`.
+Without the line, every scan fails and the app falls back to config rules
+(degraded mode). The app checks `sudo -n lldb --version` at launch and warns
+instead of failing quietly 90 s into the first session.
 
-If parsecd fails to start (SIGKILL / OS_REASON_EXEC): restore the backup,
-then redo from step 2 with another fresh copy.
-
-Permission note: after re-signing, Screen Recording for `tv.parsec.www`
-keeps working (verified). No user action needed.
+Why not re-sign parsecd ad-hoc: an ad-hoc signature buys nothing once lldb runs
+as root, and it breaks the TCC grants that match Parsec's Developer ID
+designated requirement. The re-sign pipeline is deleted.
 
 ## 8. Proven commands (reference)
 
@@ -311,7 +309,11 @@ Display (persistent UUID from the dev machine; get yours via
 
 Memory scan and dump: see section 6. After each batch: `kill -CONT <pid>`.
 
-Signature check: `codesign -dvv /Applications/Parsec.app/Contents/MacOS/parsecd`
+lldb attach template (root, no re-sign):
+
+```
+sudo -n lldb -b -p <pid> -o 'memory find -s "resolutionX\":"' -c 40 <start> <end> detach quit
+```
 
 Log patterns (from `/Users/Shared/.parsec/log.txt`):
 
@@ -339,8 +341,8 @@ not an error signal by themselves.
   Ship an example in the README. Hot-reload on file change.
 - Launch at Login: `SMAppService.mainApp.register()` when the user enables
   the menu toggle.
-- README must cover: install (right-click → Open on first launch), config
-  reference, the re-sign step after Parsec updates, and known limits.
+- README must cover: install (double-click `Install.command`), config
+  reference, and known limits.
 
 ## 10. Test plan
 
@@ -362,10 +364,8 @@ not an error signal by themselves.
 ## 11. Known limits (state in README)
 
 - One display change at a time. No mid-session re-switch for a second client.
-- Detection needs the re-signed parsecd binary. If the user restores the
-  original binary, detection stops and conf rules apply.
-- Every Parsec update replaces the binary. The user must click one re-sign
-  action in the app menu.
+- Detection needs the sudoers line from section 7. Without it, scans fail and
+  config rules apply.
 - The detected size is the client's usable surface, not the panel spec. The
   policy maps it to a standard mode. An exact pixel match is not guaranteed
   (a 2:1 phone gets a 16:9 mode with letterboxing).
@@ -377,14 +377,13 @@ not an error signal by themselves.
 1. Name and bundle id: **ParsecResync** / `io.github.jef1056.parsecresync`.
 2. Distribution: ad-hoc signed zip on GitHub releases. Users right-click →
    Open. Notarization deferred.
-3. Re-signing: parsecd stays re-signed permanently; never revert to the
-   original binary. The app does it during first-run setup (one admin
-   dialog). Update-proof via per-session signature checks + deferred re-sign.
+3. Attach: `sudo -n lldb` against the stock Developer ID parsecd. No re-sign.
+   One sudoers line, written by `install.sh`.
 4. Caps: mobile-class devices → 1280x720. Desktop/Mac clients → their
    specified resolution, nearest supported mode. Classification by geometry
    heuristic (section 5); conf overrides per device.
-5. Admin rights: one password dialog at first run. Decline = degraded mode;
-   retry only by menu click.
+5. Admin rights: one sudoers line at install. Missing line = degraded mode;
+   the app warns at launch and config rules still apply.
 6. Host screen: not watched during sessions. Physical mode switch approved.
    HARD REQUIREMENT: always restore pre-connection display settings after
    the last client disconnects.
@@ -393,43 +392,32 @@ not an error signal by themselves.
    Closed — memory detection is the only source on macOS.
 9. Target Macs: this mini only during development. Packaging stays generic.
 
-## 13. Current machine state (dev rig, 2026-12-14 evening)
+## 13. Dev rig state
 
-- `/Applications/Parsec.app/Contents/MacOS/parsecd` = ORIGINAL Developer ID
-  binary (restored 19:50). DECISION: leave it as-is for now. ParsecResync
-  performs the re-sign during its first-run setup; no manual re-sign steps
-  from here on. lldb attach fails until then — expected state.
-- Original backup: `/Users/Shared/.parsec/parsecd.loader.bak-20261214`.
-- Re-signed copy staged at `/tmp/pc.ent3` + entitlements at `/tmp/ent3.plist`.
-  `/tmp` clears on reboot → copy both into Application Support before building.
-- `app_log_level = 2` sits in `/Users/Shared/.parsec/config.json`. Harmless;
-  can stay or be removed.
-- LaunchAgent `tv.parsec.host.injected` is booted out but the plist remains at
-  `~/Library/LaunchAgents/`. Delete it during cleanup.
-- Zsh prototype: `~/Documents/GitHub/parsec-mac-resolution/`. Port its log
-  patterns, then delete.
+- `/Applications/Parsec.app/Contents/MacOS/parsecd` = stock Developer ID
+  binary. Leave it alone. `sudo -n lldb` attaches to it as-is.
+- `app_log_level = 2` sits in `/Users/Shared/.parsec/config.json`. Harmless.
+- LaunchAgent `tv.parsec.host.injected` is booted out; the plist at
+  `~/Library/LaunchAgents/` is unused. Delete it.
+- Zsh prototype: `~/Documents/GitHub/parsec-mac-resolution/`. Its log patterns
+  are ported. Delete it.
 
 ## 14. Install experience and edge cases
 
 ### Install flow (what the user does)
 
-1. Download the zip. Unzip it. Move `ParsecResync.app` to `/Applications`.
-   (Moving to /Applications first gives a stable path; Launch-at-Login needs
-   it.)
-2. First launch: right-click → Open. On newer macOS versions, also open
-   System Settings → Privacy & Security → "Open Anyway". The README shows
-   both steps with screenshots or exact button names.
-3. The app checks the parsecd signature. If original, it asks for the admin
-   password ONCE. One dialog covers copy + sign + move (one privileged shell
-   call, not many).
-4. Done. "Launch at Login" is an optional menu toggle.
+1. Download the zip. Unzip it.
+2. Double-click `Install.command`. It copies the app to `/Applications`,
+   clears the quarantine flag, and writes the sudoers line (section 7).
+3. Turn on "Launch at Login" in the menu.
+
+If Parsec already streams video and accepts input, that is all. Otherwise see
+the README section "Only if Parsec is not set up yet".
 
 Rules:
 
-- If the user declines the password: degraded mode. Conf rules still work.
-  The menu shows "Re-sign needed". Retry only on a menu click — never in an
-  automatic loop.
-- Never show more than one password dialog during first run.
+- A missing sudoers line means degraded mode. Config rules still work. The app
+  warns at launch. It never retries in a loop.
 
 ### Edge cases the app must handle (v1)
 
@@ -459,10 +447,9 @@ Rules:
    found". Support conf key `parsecd_path`. No crash, no prompts.
 8. **Malformed config.json.** Use defaults. Menu warning "Config error".
    Keep watching; reload when the file becomes valid again.
-9. **Parsec updates mid-day.** The signature check runs before EVERY scan
-   schedule, not only at launch. If a re-sign is needed while a session is
-   active: defer it to the last disconnect. Menu shows "Update pending —
-   will re-sign after session".
+9. **Parsec updates mid-day.** Nothing to do. The stock Developer ID binary
+   keeps its TCC grants, and `sudo -n lldb` attaches to any signature. The
+   watchdog restarts the new parsecd.
 10. **displayplacer failure.** Retry once after 2 s. Then show a menu warning
     and keep state so "Reset state" can clean up.
 
@@ -471,20 +458,18 @@ Rules:
 - **Idle** — no sessions.
 - **Scanning** — session detected; waiting for the client config value.
 - **Applied** — shows detected size → applied mode.
-- **Degraded** — conf rules only (no re-sign, or scans keep failing).
-- **Action needed** — re-sign pending, config error, or restore failed.
+- **Degraded** — conf rules only (scans keep failing).
+- **Action needed** — config error, or restore failed.
 
 Every state gets a one-line tooltip explanation. The user must always know
 why the icon looks the way it does.
 
-### README content (documented, not built)
+### README content
 
-- Uninstall: quit the app. Optional: restore the original parsecd from the
-  backup path printed in the menu.
-- Keeping parsecd re-signed is harmless; Parsec works normally under it.
+- Uninstall: quit the app, remove the login item, delete the app and its
+  Application Support folder.
 - What the app touches: the Parsec log file (read), its own config and state
-  files, and `/Applications/Parsec.app/Contents/MacOS/parsecd` (only on
-  re-sign).
+  files, and `sudo -n lldb` for size detection.
 
 ### Skipped for v1 (documented limits)
 
