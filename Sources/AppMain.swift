@@ -20,9 +20,7 @@ final class AppModel: ObservableObject {
     var env: SystemEnv!
     var machine: SessionMachine!
     var watcher: LogWatcher?
-    private var timers: [Timer] = []
     private var configReloader: ConfigReloader!
-    private var configError: String?
 
     private init() {}
 
@@ -36,10 +34,11 @@ final class AppModel: ObservableObject {
         }
         env = SystemEnv(displayplacerPath: Self.displayplacerPath(), parsecdPath: "")
         let (config, configError) = AppConfig.load(from: store.configURL)
-        self.configError = configError
         env.parsecdPath = config.parsecdPath
         machine = SessionMachine(config: config, env: env, store: store)
         machine.onChange = { [weak self] in self?.refreshSync() }
+        // Surface a bad config.json at launch, not only on a later hot reload.
+        if let configError { machine.updateConfig(config, error: configError) }
 
         // Orphaned applied state from a crash/reboot (edge case 14.1).
         machine.recoverOnLaunch()
@@ -80,7 +79,6 @@ final class AppModel: ObservableObject {
         }
         RunLoop.main.add(pollTimer, forMode: .common)
         RunLoop.main.add(orphanTimer, forMode: .common)
-        timers = [pollTimer, orphanTimer]
 
         refreshSync()
         if !FileManager.default.fileExists(atPath: env.parsecdPath) {
@@ -109,11 +107,7 @@ final class AppModel: ObservableObject {
     }
 
     func restartHost() {
-        restartParsec()
         note("Restarting the Parsec host.")
-    }
-
-    private func restartParsec() {
         // -f with the full path: -x parsecd would also kill macOS's own
         // CoreParsec daemon.
         _ = env.run("/usr/bin/pkill", ["-f", env.parsecdPath])

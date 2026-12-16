@@ -51,7 +51,7 @@ struct AppConfig {
                     problems.append("device \"\(key)\": not an object")
                     continue
                 }
-                if let rule = parseRule(key: key, value: value) {
+                if let rule = parseRule(value) {
                     cfg.devices.append(DeviceEntry(key: key, rule: rule))
                 } else {
                     problems.append("device \"\(key)\": expected one of force/cap/keep")
@@ -62,7 +62,7 @@ struct AppConfig {
         return (cfg, err)
     }
 
-    private static func parseRule(key: String, value: [String: Any]) -> DeviceRule? {
+    private static func parseRule(_ value: [String: Any]) -> DeviceRule? {
         if value["keep"] as? Bool == true { return DeviceRule(action: .keep) }
         if let force = value["force"] as? String, let (w, h, hz) = parseSize(force, allowHz: true) {
             return DeviceRule(action: .force(w: w, h: h, hz: hz))

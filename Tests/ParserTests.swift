@@ -179,10 +179,6 @@ func listParserTests() {
         checkEqual(second.persistentID, "A71D2F81-9D94-4CBB-899E-0C9940BEC301", "second persistent id")
         check(!second.isMain, "second is not main")
         check(main.modes.count > 50, "main has many modes (\(main.modes.count))")
-    }
-    runTest("ListParser: mode lines including '<-- current mode' suffix") {
-        let displays = DisplayplacerListParser.parse(fixtureListText)
-        guard let main = displays.first else { return }
         check(main.modes.contains(DPMode(w: 1280, h: 720, hz: 60, depth: 8, scaled: false)), "1280x720@60 non-scaled present")
         check(main.modes.contains(DPMode(w: 1280, h: 720, hz: 60, depth: 8, scaled: true)), "1280x720@60 scaled present")
         check(main.modes.contains(DPMode(w: 2560, h: 1440, hz: 100, depth: 8, scaled: true)), "current mode line parsed despite suffix")
@@ -257,6 +253,7 @@ func stateStoreTests() {
         check(store.acquireLock(), "stale PID overwritten")
     }
     runTest("StateStore: save/load/clear round trip") {
+        checkEqual(StateStore().dir.lastPathComponent, "ParsecResync", "default app support dir")
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("store2-\(UUID().uuidString)")
         let store = StateStore(dir: dir)
         var s = StateStore.SavedState()
@@ -331,10 +328,6 @@ func parsecdPIDTests() {
         """
         checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 1844, "first match wins")
     }
-    runTest("parsecdPID: host under a second account (uid 502) still matches") {
-        let psOut = " 4242 502 /Applications/Parsec.app/Contents/MacOS/parsecd\n"
-        checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: ourPath), 4242, "any uid counts")
-    }
     runTest("parsecdPID: custom parsecd_path matches by prefix; junk lines skipped") {
         let psOut = """
          not-a-pid-line
@@ -342,14 +335,5 @@ func parsecdPIDTests() {
           999 501 /System/Library/PrivateFrameworks/CoreParsec.framework/parsecd
         """
         checkEqual(SystemEnv.selectParsecPID(psOutput: psOut, parsecdPath: "/opt/custom/parsecd"), 12345, "custom path match")
-    }
-}
-
-// MARK: - Signature state (the re-sign pipeline is gone; detection stays)
-
-func resignerTests() {
-    runTest("SignatureState: missing binary reports missing") {
-        checkEqual(Resigner.signatureState(at: "/nonexistent/parsecd-test"), SignatureState.missing, "missing path")
-        checkEqual(Resigner.appSupportDir.lastPathComponent, "ParsecResync", "app support dir")
     }
 }

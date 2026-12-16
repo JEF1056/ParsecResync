@@ -4,7 +4,6 @@ import IOKit.pwr_mgt
 struct ProcResult {
     let code: Int32
     let stdout: String
-    let stderr: String
 }
 
 // Everything the state machine touches outside itself goes through SystemEnv.
@@ -98,7 +97,7 @@ final class SystemEnv {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
         do { try proc.run() } catch {
-            return ProcResult(code: -1, stdout: "", stderr: "spawn failed: \(error.localizedDescription)")
+            return ProcResult(code: -1, stdout: "")
         }
 
         if let timeout {
@@ -111,11 +110,10 @@ final class SystemEnv {
         // Read to EOF first (EOF arrives at process exit or after the timeout kill),
         // then collect the exit status.
         let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        _ = errPipe.fileHandleForReading.readDataToEndOfFile()   // drain so a chatty child cannot block
         proc.waitUntilExit()
         return ProcResult(code: proc.terminationStatus,
-                          stdout: String(decoding: outData, as: UTF8.self),
-                          stderr: String(decoding: errData, as: UTF8.self))
+                          stdout: String(decoding: outData, as: UTF8.self))
     }
 
     // Starts parsecd as the logged-in user, detached. User-mode is the stock
@@ -130,13 +128,9 @@ final class SystemEnv {
 
     // MARK: - displayplacer
 
-    func listOutput() -> String? {
-        let r = run(displayplacerPath, ["list"], timeout: 15)
-        return r.stdout.isEmpty ? nil : r.stdout
-    }
-
     func displays() -> [DPDisplay] {
-        guard let text = listOutput() else { return [] }
+        let text = run(displayplacerPath, ["list"], timeout: 15).stdout
+        guard !text.isEmpty else { return [] }
         return DisplayplacerListParser.parse(text)
     }
 
@@ -204,34 +198,28 @@ final class SystemEnv {
 // process stopped; a hung batch is terminated at the timeout, then continued.
 enum Scanner {
     static let lldbPath = "/usr/bin/lldb"
-    static let highRange = "0x70000000000 0x7fffffffffff"
-    static let fullRange = "0x100000000 0x7fffffffffff"
-    static let highTimeout: TimeInterval = 30
-    static let fullTimeout: TimeInterval = 150
 
     static func scan(pid: Int32, fullRange: Bool) -> DetectedResolution? {
-        let range = fullRange ? Scanner.fullRange : Scanner.highRange
-        let timeout = fullRange ? Scanner.fullTimeout : Scanner.highTimeout
+        let range = fullRange ? "0x100000000 0x7fffffffffff" : "0x70000000000 0x7fffffffffff"
+        let timeout: TimeInterval = fullRange ? 150 : 30
         // Proven template (PLAN section 6); the whole memory-find command is one -o argument.
         let findCmd = "memory find -s \"resolutionX\\\":\" -c 40 \(range)"
-        let r = runLldb(pid: pid, commands: [findCmd], timeout: timeout)
+        let r = runLldb(pid: pid, command: findCmd, timeout: timeout)
         cont(pid)
         let hits = hitAddresses(r.stdout)
         for addr in hits.prefix(6) {
             // Read addr-128 .. addr+384 per PLAN section 6 step 2.
             let start = max(addr - 128, 0)
-            let readCmd = "memory read -f x -s1 -c 512 \(hex(start))"
-            let r2 = runLldb(pid: pid, commands: [readCmd], timeout: min(timeout, 60))
+            let readCmd = "memory read -f x -s1 -c 512 \(String(format: "0x%llx", start))"
+            let r2 = runLldb(pid: pid, command: readCmd, timeout: min(timeout, 60))
             cont(pid)
             if let res = MemoryJSON.extract(from: parseHexDump(r2.stdout)) { return res }
         }
         return nil
     }
 
-    static func runLldb(pid: Int32, commands: [String], timeout: TimeInterval) -> ProcResult {
-        var args = ["-b", "-p", String(pid)]
-        for c in commands { args += ["-o", c] }
-        args += ["detach", "quit"]
+    private static func runLldb(pid: Int32, command: String, timeout: TimeInterval) -> ProcResult {
+        let args = ["-b", "-p", String(pid), "-o", command, "detach", "quit"]
         // Stock parsecd is Developer ID signed (no get-task-allow), so the
         // attach must run as root: sudo -n lldb.
         let env = SystemEnv(displayplacerPath: lldbPath, parsecdPath: "")
@@ -276,6 +264,4 @@ enum Scanner {
         }
         return bytes
     }
-
-    static func hex(_ v: Int) -> String { String(format: "0x%llx", v) }
 }

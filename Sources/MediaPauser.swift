@@ -7,7 +7,6 @@ import Foundation
 // The pause is query-then-command, never a blind toggle: an already-paused or
 // stopped session is left alone and nothing is ever started by accident.
 enum MediaPauser {
-    static let pauseCommand: Int32 = 1     // kMRPauseCommand; verified live (0=play, 2=toggle)
 
     // Chrome videos never register a system media session here, so MediaRemote
     // cannot see them. Pause every tab's media elements directly instead.
@@ -44,6 +43,6 @@ enum MediaPauser {
               let sendSym = dlsym(h, "MRMediaRemoteSendCommand") else { return }
         defer { dlclose(h) }
         let sendFn = unsafeBitCast(sendSym, to: (@convention(c) (Int32, UnsafeRawPointer?) -> Int32).self)
-        _ = sendFn(pauseCommand, nil)
+        _ = sendFn(1, nil)   // kMRPauseCommand; verified live (0=play, 2=toggle)
     }
 }

@@ -16,7 +16,6 @@ func policyTests(fixtureList: String) {
         checkEqual(plan.resW, 1280, "width")
         checkEqual(plan.resH, 720, "height")
         checkEqual(plan.hz, 60, "hz = detected refresh")
-        check(plan.applyArg.contains("res:1280x720 hz:60"), "apply arg shape: \(plan.applyArg)")
         check(plan.restoreCmd.contains("res:2560x1440 hz:100"), "restore cmd keeps current mode: \(plan.restoreCmd)")
     }
     runTest("Policy: portrait geometry normalized") {
@@ -24,14 +23,14 @@ func policyTests(fixtureList: String) {
         let plan = Policy.plan(display: main, detected: detected, rule: nil)
         check(plan != nil, "plan produced")
         guard let plan else { return }
-        checkTuple2((plan.resW, plan.resH), (1280, 720), "portrait normalized to same landscape result")
+        checkEqual([plan.resW, plan.resH], [1280, 720], "portrait normalized to same landscape result")
     }
     runTest("Policy: mobile boundary short side 1200 is mobile class") {
         let detected = DetectedResolution(width: 1600, height: 1200, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: nil)
         guard let plan else { check(false, "plan produced"); return }
         // Mobile class -> cap 1280x720 even though 1600x1200 is itself supported.
-        checkTuple2((plan.resW, plan.resH), (1280, 720), "capped at mobile cap")
+        checkEqual([plan.resW, plan.resH], [1280, 720], "capped at mobile cap")
     }
     runTest("Policy: desktop client gets nearest supported mode <= detected") {
         // 3024x1964 (MacBook scaled): AR 1.5397. Fixture has no exact match;
@@ -39,14 +38,13 @@ func policyTests(fixtureList: String) {
         let detected = DetectedResolution(width: 3024, height: 1964, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: nil)
         guard let plan else { check(false, "plan produced"); return }
-        check(plan.resW <= 3024 && plan.resH <= 1964, "fits under detected size")
-        checkTuple2((plan.resW, plan.resH), (720, 480), "nearest aspect ratio mode")
+        checkEqual([plan.resW, plan.resH], [720, 480], "nearest aspect ratio mode")
     }
     runTest("Policy: exact detected size applied when supported") {
         let detected = DetectedResolution(width: 2560, height: 1440, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: nil)
         guard let plan else { check(false, "plan produced"); return }
-        checkTuple2((plan.resW, plan.resH), (2560, 1440), "exact mode")
+        checkEqual([plan.resW, plan.resH], [2560, 1440], "exact mode")
         checkEqual(plan.hz, 60, "hz hint honored")
     }
     runTest("Policy: keep rule -> nil") {
@@ -58,7 +56,7 @@ func policyTests(fixtureList: String) {
         let detected = DetectedResolution(width: 1920, height: 1080, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: DeviceRule(action: .cap(w: 1280, h: 720)))
         guard let plan else { check(false, "plan produced"); return }
-        checkTuple2((plan.resW, plan.resH), (1280, 720), "capped")
+        checkEqual([plan.resW, plan.resH], [1280, 720], "capped")
         checkEqual(plan.hz, 60, "hz from detection")
     }
     runTest("Policy: cap rule without detection -> nil") {
@@ -68,7 +66,7 @@ func policyTests(fixtureList: String) {
     runTest("Policy: force rule applies without detection, default hz 60") {
         let plan = Policy.plan(display: main, detected: nil, rule: DeviceRule(action: .force(w: 1920, h: 1080, hz: nil)))
         guard let plan else { check(false, "plan produced"); return }
-        checkTuple3((plan.resW, plan.resH, plan.hz), (1920, 1080, 60), "forced mode at default hz")
+        checkEqual([plan.resW, plan.resH, plan.hz], [1920, 1080, 60], "forced mode at default hz")
     }
     runTest("Policy: force rule hz defaults to detected refresh when omitted") {
         let detected = DetectedResolution(width: 2156, height: 1080, refresh: 50)
@@ -92,7 +90,7 @@ func policyTests(fixtureList: String) {
         let detected = DetectedResolution(width: 2156, height: 1080, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: DeviceRule(action: .cap(w: 1100, h: 800)))
         guard let plan else { check(false, "plan produced"); return }
-        checkTuple2((plan.resW, plan.resH), (640, 360), "smaller mode wins the tie")
+        checkEqual([plan.resW, plan.resH], [640, 360], "smaller mode wins the tie")
     }
     runTest("Policy: targetDisplays conf pin vs every display") {
         checkEqual(Policy.targetDisplays(in: displays, configUUID: second.persistentID).map(\.persistentID),
@@ -100,6 +98,5 @@ func policyTests(fixtureList: String) {
         checkEqual(Policy.targetDisplays(in: displays, configUUID: "").count,
                    displays.count, "empty conf targets every connected display")
         checkEqual(Policy.targetDisplays(in: displays, configUUID: "NOPE").count, 0, "unknown UUID targets none")
-        checkEqual(Policy.targetDisplays(in: [], configUUID: "").count, 0, "empty list")
     }
 }

@@ -23,16 +23,12 @@ final class ConfigReloader {
         guard let mtime = currentMtime() else { return }
         if let last = lastMtime, mtime <= last { return }
         lastMtime = mtime
-        load()
+        let (config, error) = AppConfig.load(from: url)
+        onReload?(config, error)
     }
 
     private func currentMtime() -> Date? {
         let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
         return attrs?[.modificationDate] as? Date
-    }
-
-    private func load() {
-        let (config, error) = AppConfig.load(from: url)
-        onReload?(config, error)
     }
 }

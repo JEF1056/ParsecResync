@@ -34,7 +34,9 @@ machine the user kept hitting.
   - lldb scans: `sudo -n lldb ...` against the user parsecd.
   - Log dir: /Users/Shared/.parsec (config parsec_log_dir default changes).
   - Resolution rules unchanged (config devices force/cap/keep).
-- Re-sign pipeline: removed from hot path. signatureState/Resigner kept as dead fallback.
+- Re-sign pipeline: deleted. `sudo -n lldb` attaches to the stock Developer ID
+  binary, so an ad-hoc signature buys nothing. Parsec presence is a plain
+  file-exists check.
 
 ## Install checklist (the practicality fix)
 

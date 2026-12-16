@@ -284,14 +284,6 @@ func stateMachineTests(fixtureList: String) {
         check(f.store.loadState() == nil, "state cleared")
     }
 
-    runTest("SM: stock Developer ID parsecd still schedules scans on connect") {
-        // Stock parsecd is Developer ID signed and lldb runs via sudo -n, so
-        // no signature check gates the scan schedule.
-        let f = MachineFixture(fixtureList: fixtureList)
-        f.machine.feed(pixelConnect)
-        check(!f.scheduled.isEmpty, "scan schedule started with no signature hook")
-    }
-
     runTest("SM: force rule applies without detection") {
         let f = MachineFixture(fixtureList: fixtureList) { cfg in
             cfg.devices.append(.init(key: "Pixel", rule: DeviceRule(action: .force(w: 1280, h: 720, hz: 60))))

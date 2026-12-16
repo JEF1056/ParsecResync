@@ -15,9 +15,9 @@ final class LogWatcher {
 
     var onLines: ([String]) -> Void = { _ in }
 
-    private struct FileState { var offset: Int = 0 }
-    private var states: [String: FileState] = [:]
-    private var recentHashes: [String] = []          // ring buffer of processed line hashes
+    private var states: [String: Int] = [:]          // file name -> read offset
+    private var recentHashes: [Int] = []             // FIFO order of recentHashesSet
+    private var recentHashSet: Set<Int> = []
     private let hashLimit = 500
     private var streamRef: FSEventStreamRef?
 
@@ -25,7 +25,10 @@ final class LogWatcher {
 
     func start() {
         // Seed offsets at EOF: history is handled by the launch replay, not here.
-        for name in Self.fileNames { seed(name) }
+        for name in Self.fileNames {
+            let path = "\(logDir)/\(name)"
+            states[name] = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+        }
 
         var context = FSEventStreamContext(
             version: 0,
@@ -55,16 +58,6 @@ final class LogWatcher {
         }
     }
 
-    private func seed(_ name: String) {
-        let path = "\(logDir)/\(name)"
-        if let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int {
-            states[name] = FileState(offset: size)
-        } else {
-            states[name] = nil
-        }
-    }
-
-    // Reads new complete lines from both files. Safe to call repeatedly.
     func poll() {
         var fresh: [String] = []
         for name in Self.fileNames {
@@ -73,20 +66,20 @@ final class LogWatcher {
                 states[name] = nil
                 continue
             }
-            var offset = states[name]?.offset ?? 0
+            var offset = states[name] ?? 0
             if size < offset { offset = 0 }          // truncated or rotated
-            guard size > offset else { states[name] = FileState(offset: offset); continue }
+            guard size > offset else { states[name] = offset; continue }
 
             guard let handle = FileHandle(forReadingAtPath: path) else { continue }
             defer { try? handle.close() }
             handle.seek(toFileOffset: UInt64(offset))
             guard let data = try? handle.read(upToCount: size - offset), !data.isEmpty else {
-                states[name] = FileState(offset: offset)
+                states[name] = offset
                 continue
             }
             // Only complete lines: hold back a trailing partial line.
             guard let lastNewline = data.lastIndex(of: 0x0a) else {
-                states[name] = FileState(offset: offset)
+                states[name] = offset
                 continue
             }
             let complete = data[data.startIndex...lastNewline]
@@ -94,13 +87,15 @@ final class LogWatcher {
             for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
                 let s = String(line)
                 if s.isEmpty { continue }
-                let hash = stableHash(s)
-                if recentHashes.contains(hash) { continue }   // rotation overlap duplicate
+                // hashValue is stable within this process, which is all the dedup needs.
+                let hash = s.hashValue
+                if recentHashSet.contains(hash) { continue }   // rotation overlap duplicate
+                recentHashSet.insert(hash)
                 recentHashes.append(hash)
-                if recentHashes.count > hashLimit { recentHashes.removeFirst(recentHashes.count - hashLimit) }
+                if recentHashes.count > hashLimit { recentHashSet.remove(recentHashes.removeFirst()) }
                 fresh.append(s)
             }
-            states[name] = FileState(offset: offset + complete.count)
+            states[name] = offset + complete.count
         }
         if !fresh.isEmpty { onLines(fresh) }
     }
@@ -117,16 +112,5 @@ final class LogWatcher {
         guard let data = try? handle.read(upToCount: tailSize) else { return [] }
         let text = String(decoding: data, as: UTF8.self)
         return Array(text.split(separator: "\n", omittingEmptySubsequences: true).suffix(count)).map(String.init)
-    }
-
-    private func stableHash(_ s: String) -> String {
-        // FNV-1a; String.hashValue is not stable across launches but this ring
-        // lives within one process, so any deterministic hash works.
-        var h: UInt64 = 0xcbf29ce484222325
-        for byte in s.utf8 {
-            h ^= UInt64(byte)
-            h = h &* 0x100000001b3
-        }
-        return String(h, radix: 16)
     }
 }

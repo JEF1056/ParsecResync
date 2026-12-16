@@ -22,14 +22,6 @@ func checkEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String, fil
     check(actual == expected, "\(message): expected \(expected), got \(actual)", file: file, line: line)
 }
 
-func checkTuple2(_ actual: (Int, Int), _ expected: (Int, Int), _ message: String, file: StaticString = #file, line: Int = #line) {
-    check(actual.0 == expected.0 && actual.1 == expected.1, "\(message): expected \(expected), got \(actual)", file: file, line: line)
-}
-
-func checkTuple3(_ actual: (Int, Int, Int), _ expected: (Int, Int, Int), _ message: String, file: StaticString = #file, line: Int = #line) {
-    check(actual.0 == expected.0 && actual.1 == expected.1 && actual.2 == expected.2, "\(message): expected \(expected), got \(actual)", file: file, line: line)
-}
-
 func runTest(_ name: String, _ body: () -> Void) {
     currentTest = name
     let before = testFailures
@@ -50,7 +42,6 @@ logParserTests()
 memoryJSONTests()
 configTests()
 configReloaderTests()
-resignerTests()
 listParserTests()
 scannerTests()
 parsecdPIDTests()

@@ -25,7 +25,6 @@ struct DPDisplay {
 }
 
 enum DisplayplacerListParser {
-    // Parses the full `displayplacer list` output (possibly several displays).
     static func parse(_ text: String) -> [DPDisplay] {
         var displays: [DPDisplay] = []
         for rawLine in text.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -38,9 +37,13 @@ enum DisplayplacerListParser {
             }
             guard let cur = displays.lastIndex(where: { !$0.persistentID.isEmpty }) else { continue }
             if line.hasPrefix("Resolution:") {
-                if let (w, h) = firstSize(afterColon(line)) {
-                    displays[cur].curW = w
-                    displays[cur].curH = h
+                for token in afterColon(line).split(separator: " ") {
+                    let parts = token.split(separator: "x")
+                    if parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w > 0, h > 0 {
+                        displays[cur].curW = w
+                        displays[cur].curH = h
+                        break
+                    }
                 }
             } else if line.hasPrefix("Hertz:") {
                 displays[cur].curHz = Int(afterColon(line).trimmingCharacters(in: .whitespaces)) ?? 0
@@ -59,7 +62,7 @@ enum DisplayplacerListParser {
     }
 
     // Accepts "mode 21: res:1280x720 hz:60 color_depth:8 [scaling:on]"
-    static func parseModeLine(_ line: String) -> DPMode? {
+    private static func parseModeLine(_ line: String) -> DPMode? {
         guard let resRange = line.range(of: "res:") else { return nil }
         let rest = line[resRange.upperBound...]
         let nums = rest.split(separator: " ").map(String.init)
@@ -82,20 +85,9 @@ enum DisplayplacerListParser {
         guard let colon = line.firstIndex(of: ":") else { return "" }
         return line[line.index(after: colon)...]
     }
-
-    private static func firstSize(_ s: Substring) -> (Int, Int)? {
-        for token in s.split(separator: " ") {
-            let parts = token.split(separator: "x")
-            if parts.count == 2, let w = Int(parts[0]), let h = Int(parts[1]), w > 0, h > 0 {
-                return (w, h)
-            }
-        }
-        return nil
-    }
 }
 
 struct ApplyPlan {
-    let displayUUID: String
     let applyArg: String      // single argument for displayplacer, e.g. "id:X res:1280x720 hz:60 color_depth:8"
     let resW: Int
     let resH: Int
@@ -105,9 +97,6 @@ struct ApplyPlan {
 
 // Policy layer — PLAN section 5.
 enum Policy {
-    static let mobileShortSideLimit = 1200
-    static let mobileCap = (w: 1280, h: 720)
-
     // Which displays to control: a conf UUID pins exactly one; an empty conf
     // targets every connected display. A target without a matching mode is
     // skipped later by plan(), so returning it here is safe.
@@ -136,9 +125,9 @@ enum Policy {
         case .keep, nil:
             guard let det = detected else { return nil }
             (targetW, targetH) = normalize(det.width, det.height)
-            if min(targetW, targetH) <= mobileShortSideLimit {
+            if min(targetW, targetH) <= 1200 {
                 // Mobile class heuristic (PLAN section 5 step 3).
-                capW = mobileCap.w; capH = mobileCap.h
+                capW = 1280; capH = 720
             } else {
                 capW = targetW; capH = targetH   // desktop: detected size, no artificial cap
             }
@@ -156,7 +145,7 @@ enum Policy {
         let mode: DPMode
         if !exactPool.isEmpty {
             // Exact cap-size match: rank by hz preference, then scaled.
-            mode = rankedBest(exactPool, hzHint: hzHint, preferScaled: true)
+            mode = rankedBest(exactPool, hzHint: hzHint)
         } else {
             // Nearest aspect ratio at size <= cap; ties toward the smaller size; then scaled preference.
             mode = candidates.min(by: { a, b in
@@ -175,13 +164,13 @@ enum Policy {
         var restore = "id:\(display.persistentID) res:\(display.curW)x\(display.curH) hz:\(display.curHz) color_depth:\(display.curDepth)"
         if display.curScaled { restore += " scaling:on" }
 
-        return ApplyPlan(displayUUID: display.persistentID, applyArg: arg,
+        return ApplyPlan(applyArg: arg,
                          resW: mode.w, resH: mode.h, hz: mode.hz, restoreCmd: restore)
     }
 
     // Ranks modes of one exact size: preferred hz first (detected refresh, then 60, then highest),
     // scaled variant preferred on equal hz.
-    private static func rankedBest(_ pool: [DPMode], hzHint: Int?, preferScaled: Bool) -> DPMode {
+    private static func rankedBest(_ pool: [DPMode], hzHint: Int?) -> DPMode {
         func hzRank(_ m: DPMode) -> Int {
             if let hint = hzHint, m.hz == hint { return 0 }
             if m.hz == 60 { return 1 }
@@ -190,12 +179,12 @@ enum Policy {
         return pool.min(by: { a, b in
             let ra = hzRank(a), rb = hzRank(b)
             if ra != rb { return ra < rb }
-            if preferScaled && a.scaled != b.scaled { return a.scaled }
+            if a.scaled != b.scaled { return a.scaled }
             return a.hz > b.hz   // deterministic: higher hz last-resort preference
         })!
     }
 
-    static func normalize(_ w: Int, _ h: Int) -> (Int, Int) {
+    private static func normalize(_ w: Int, _ h: Int) -> (Int, Int) {
         h > w ? (h, w) : (w, h)
     }
 }

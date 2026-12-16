@@ -52,8 +52,8 @@ enum MemoryJSON {
         let limit = min(bytes.count, start + 8192)
         while i < limit {
             switch bytes[i] {
-            case 0x7b: depth += 1                          // '{'
-            case 0x7d:                                     // '}'
+            case 0x7b: depth += 1
+            case 0x7d:
                 depth -= 1
                 if depth == 0 { return i }
             default: break
@@ -71,12 +71,12 @@ enum MemoryJSON {
         return n.intValue
     }
 
-    static func indexOf(_ needle: [UInt8], in haystack: [UInt8], from: Int) -> Int? {
+    private static func indexOf(_ needle: [UInt8], in haystack: [UInt8], from: Int) -> Int? {
         guard needle.count > 0, haystack.count >= needle.count else { return nil }
         var i = max(from, 0)
         let last = haystack.count - needle.count
         while i <= last {
-            if haystack[i] == needle[0] && Array(haystack[i..<(i + needle.count)]) == needle {
+            if haystack[i] == needle[0] && haystack[i..<(i + needle.count)].elementsEqual(needle) {
                 return i
             }
             i += 1

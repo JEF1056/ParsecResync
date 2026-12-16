@@ -16,7 +16,8 @@ final class StateStore {
     var configURL: URL { dir.appendingPathComponent("config.json") }
 
     init(dir: URL? = nil) {
-        self.dir = dir ?? Resigner.appSupportDir
+        self.dir = dir ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ParsecResync", isDirectory: true)
     }
 
     func ensureDir() {

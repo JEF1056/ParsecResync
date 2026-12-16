@@ -79,9 +79,17 @@ final class SessionMachine {
             persist()
             return
         }
+        addSession(ident: ident, name: name)
+        syncSessionState()
+        // keep rules and concurrent sessions (a change is already applied):
+        // first wins, no new change until all clients leave (PLAN section 4).
+        persist()
+        onChange?()
+    }
+
+    private func addSession(ident: String, name: String) {
         let rule = config.rule(forDeviceName: name)
         sessions.append(Session(ident: ident, name: name, rule: rule, lastActivity: env.now()))
-        syncSessionState()
         if case .force = rule?.action {
             // Conf force wins over detection: apply without waiting for a scan.
             env.schedule(Self.forceApplyDelay) { [weak self] in
@@ -90,10 +98,6 @@ final class SessionMachine {
         } else if applied == nil && needsDetection(rule) {
             startScans(ident: ident)
         }
-        // keep rules and concurrent sessions (a change is already applied):
-        // first wins, no new change until all clients leave (PLAN section 4).
-        persist()
-        onChange?()
     }
 
     // Detection is only worth running for rules that depend on it (cap or none).
@@ -133,7 +137,7 @@ final class SessionMachine {
     // MARK: - Scan schedule (PLAN section 6)
 
     private func startScans(ident: String) {
-        guard session(indexOf: ident) != nil else { return }
+        guard sessions.contains(where: { $0.ident == ident }) else { return }
         for delay in Self.scanDelays {
             env.schedule(delay) { [weak self] in self?.attemptScan(ident: ident, fullRange: false) }
         }
@@ -261,12 +265,12 @@ final class SessionMachine {
         var keptManual = false
         var missing = false
         for (i, line) in applied.restoreCmd.components(separatedBy: "\n").enumerated() where !line.isEmpty {
-            guard let id = displayID(of: line),
+            guard let id = cmdInfo(line).id,
                   let display = displays.first(where: { $0.persistentID == id }) else {
                 missing = true
                 continue
             }
-            if i < applied.appliedCmds.count, let spec = specOf(applied.appliedCmds[i]),
+            if i < applied.appliedCmds.count, let spec = cmdInfo(applied.appliedCmds[i]).spec,
                display.currentSpec != spec {
                 keptManual = true
                 continue
@@ -339,10 +343,11 @@ final class SessionMachine {
         let displays = env.displays()
         var args: [String] = []
         for line in saved.restoreCmd.components(separatedBy: "\n") where !line.isEmpty {
-            guard let id = displayID(of: line),
+            let info = cmdInfo(line)
+            guard let id = info.id,
                   let display = displays.first(where: { $0.persistentID == id }),
-                  let (w, h, hz) = parseRestoreTarget(line), w > 0, h > 0, hz > 0 else { continue }
-            if display.currentSpec != "\(w)x\(h)@\(hz)" { args.append(line) }
+                  let spec = info.spec, display.currentSpec != spec else { continue }
+            args.append(line)
         }
         guard !args.isEmpty else {
             onChange?()
@@ -362,15 +367,7 @@ final class SessionMachine {
     // Resume sessions whose `connected.` line scrolled past before the app started.
     func resumeSessions(_ idents: [(ident: String, name: String)]) {
         for entry in idents where !sessions.contains(where: { $0.ident == entry.ident }) {
-            let rule = config.rule(forDeviceName: entry.name)
-            sessions.append(Session(ident: entry.ident, name: entry.name, rule: rule, lastActivity: env.now()))
-            if case .force = rule?.action {
-                env.schedule(Self.forceApplyDelay) { [weak self] in
-                    self?.resolveDetection(ident: entry.ident, detected: nil)
-                }
-            } else if applied == nil && needsDetection(rule) {
-                startScans(ident: entry.ident)
-            }
+            addSession(ident: entry.ident, name: entry.name)
         }
         syncSessionState()
         persist()
@@ -398,14 +395,6 @@ final class SessionMachine {
         config = newConfig
         warnings.removeAll(where: { $0.hasPrefix("Config error") })
         if let error { addWarning(error) }
-        persist()
-        onChange?()
-    }
-
-    // Conf-rules-only mode (PLAN "Menu states": Degraded).
-    func markDegraded(_ message: String) {
-        degraded = true
-        addWarning(message)
         persist()
         onChange?()
     }
@@ -459,42 +448,27 @@ final class SessionMachine {
 
     // MARK: - Helpers
 
-    private func session(indexOf ident: String) -> Session? {
-        sessions.first(where: { $0.ident == ident })
-    }
-
     private func addWarning(_ message: String) {
         guard !warnings.contains(message) else { return }
         warnings.append(message)
         if warnings.count > 5 { warnings.removeFirst(warnings.count - 5) }
     }
 
-    // "id:UUID res:2560x1440 hz:100 color_depth:8 scaling:on" -> (2560, 1440, 100)
-    private func parseRestoreTarget(_ cmd: String) -> (Int, Int, Int)? {
-        var w = 0, h = 0, hz = 0
+    // "id:UUID res:2560x1440 hz:100 color_depth:8 scaling:on" -> (id, "2560x1440@100");
+    // spec is nil when the command has no usable mode.
+    private func cmdInfo(_ cmd: String) -> (id: String?, spec: String?) {
+        var id: String?, w = 0, h = 0, hz = 0
         for token in cmd.split(separator: " ") {
-            if token.hasPrefix("res:") {
+            if token.hasPrefix("id:"), id == nil {
+                id = String(token.dropFirst(3))
+            } else if token.hasPrefix("res:") {
                 let parts = token.dropFirst(4).split(separator: "x")
                 if parts.count == 2 { w = Int(parts[0]) ?? 0; h = Int(parts[1]) ?? 0 }
             } else if token.hasPrefix("hz:") {
                 hz = Int(token.dropFirst(3)) ?? 0
             }
         }
-        return (w, h, hz)
-    }
-
-    // "id:UUID res:..." -> UUID
-    private func displayID(of cmd: String) -> String? {
-        for token in cmd.split(separator: " ") where token.hasPrefix("id:") {
-            return String(token.dropFirst(3))
-        }
-        return nil
-    }
-
-    // "id:X res:WxH hz:N ..." -> "WxH@N"; nil when the command has no usable mode.
-    private func specOf(_ cmd: String) -> String? {
-        guard let (w, h, hz) = parseRestoreTarget(cmd), w > 0, h > 0, hz > 0 else { return nil }
-        return "\(w)x\(h)@\(hz)"
+        return (id, w > 0 && h > 0 && hz > 0 ? "\(w)x\(h)@\(hz)" : nil)
     }
 
     private func persist() {
