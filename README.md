@@ -79,8 +79,10 @@ Homebrew: the app bundle includes `displayplacer`.
 
 1. Download `ParsecResync.zip` from the
    [releases page](https://github.com/JEF1056/ParsecResync/releases). Unzip it.
-2. Double-click `Install.command`. It copies the app to `/Applications`,
-   clears the Gatekeeper flag, and writes the sudoers line.
+2. Right-click `Install.command`, click **Open**, then click **Open** again.
+   The app is not notarized, so the first double-click is blocked. After that,
+   a plain double-click works. The script copies the app to `/Applications`,
+   clears its Gatekeeper flag, and writes the sudoers line.
 3. Turn on **Launch at Login** in the menu.
 
 If Parsec already streams video to you and accepts your input, you are done.
