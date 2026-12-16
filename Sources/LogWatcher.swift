@@ -1,21 +1,33 @@
 import Foundation
 import CoreServices
 
-// Follows /Users/Shared/.parsec/log.txt and log.1.txt by name.
+// Follows log.txt and log.1.txt in every watched directory.
 // FSEvents gives immediacy; a 2 s poll is the safety net (missed events,
 // directory appearing late, rotation races). Handles truncation/rotation by
 // re-reading from 0 and deduplicating recent lines by hash.
 final class LogWatcher {
-    static let defaultLogDir = "/Users/Shared/.parsec"
+    // Where parsecd writes its log depends on how it was launched and on the
+    // machine. A user-run host logs under its own home; an older setup used the
+    // shared path. Follow both so neither machine goes silent.
+    static let defaultLogDirs = ["/Users/Shared/.parsec", NSHomeDirectory() + "/.parsec"]
     static let fileNames = ["log.txt", "log.1.txt"]
 
-    // Set from config (parsec_log_dir); the host's log location depends on how
-    // parsecd is launched (root runs log under /var/root/.parsec).
-    var logDir = LogWatcher.defaultLogDir
+    // Config parsec_log_dir is followed first, then both defaults. Watching a
+    // second copy is harmless: poll() deduplicates lines by hash.
+    var logDirs = LogWatcher.defaultLogDirs
+
+    // Config value plus the defaults, in that order, without repeats.
+    static func dirs(configured: String) -> [String] {
+        var dirs: [String] = []
+        for candidate in [configured] + defaultLogDirs where !candidate.isEmpty {
+            if !dirs.contains(candidate) { dirs.append(candidate) }
+        }
+        return dirs
+    }
 
     var onLines: ([String]) -> Void = { _ in }
 
-    private var states: [String: Int] = [:]          // file name -> read offset
+    private var states: [String: Int] = [:]          // file path -> read offset
     private var recentHashes: [Int] = []             // FIFO order of recentHashesSet
     private var recentHashSet: Set<Int> = []
     private let hashLimit = 500
@@ -25,9 +37,11 @@ final class LogWatcher {
 
     func start() {
         // Seed offsets at EOF: history is handled by the launch replay, not here.
-        for name in Self.fileNames {
-            let path = "\(logDir)/\(name)"
-            states[name] = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+        for dir in logDirs {
+            for name in Self.fileNames {
+                let path = "\(dir)/\(name)"
+                states[path] = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int
+            }
         }
 
         var context = FSEventStreamContext(
@@ -41,7 +55,7 @@ final class LogWatcher {
         }
         guard let stream = FSEventStreamCreate(
                 kCFAllocatorDefault, callback, &context,
-                [logDir] as CFArray,
+                logDirs as CFArray,
                 FSEventStreamEventId(kFSEventStreamEventIdSinceNow),
                 0.4, UInt32(kFSEventStreamCreateFlagNone)) else { return }
         streamRef = stream
@@ -60,49 +74,60 @@ final class LogWatcher {
 
     func poll() {
         var fresh: [String] = []
-        for name in Self.fileNames {
-            let path = "\(logDir)/\(name)"
-            guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else {
-                states[name] = nil
-                continue
-            }
-            var offset = states[name] ?? 0
-            if size < offset { offset = 0 }          // truncated or rotated
-            guard size > offset else { states[name] = offset; continue }
+        for dir in logDirs {
+            for name in Self.fileNames {
+                let path = "\(dir)/\(name)"
+                guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int else {
+                    states[path] = nil
+                    continue
+                }
+                var offset = states[path] ?? 0
+                if size < offset { offset = 0 }          // truncated or rotated
+                guard size > offset else { states[path] = offset; continue }
 
-            guard let handle = FileHandle(forReadingAtPath: path) else { continue }
-            defer { try? handle.close() }
-            handle.seek(toFileOffset: UInt64(offset))
-            guard let data = try? handle.read(upToCount: size - offset), !data.isEmpty else {
-                states[name] = offset
-                continue
+                guard let handle = FileHandle(forReadingAtPath: path) else { continue }
+                defer { try? handle.close() }
+                handle.seek(toFileOffset: UInt64(offset))
+                guard let data = try? handle.read(upToCount: size - offset), !data.isEmpty else {
+                    states[path] = offset
+                    continue
+                }
+                // Only complete lines: hold back a trailing partial line.
+                guard let lastNewline = data.lastIndex(of: 0x0a) else {
+                    states[path] = offset
+                    continue
+                }
+                let complete = data[data.startIndex...lastNewline]
+                let text = String(decoding: complete, as: UTF8.self)
+                for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                    let s = String(line)
+                    if s.isEmpty { continue }
+                    // hashValue is stable within this process, which is all the dedup needs.
+                    let hash = s.hashValue
+                    if recentHashSet.contains(hash) { continue }   // rotation overlap duplicate
+                    recentHashSet.insert(hash)
+                    recentHashes.append(hash)
+                    if recentHashes.count > hashLimit { recentHashSet.remove(recentHashes.removeFirst()) }
+                    fresh.append(s)
+                }
+                states[path] = offset + complete.count
             }
-            // Only complete lines: hold back a trailing partial line.
-            guard let lastNewline = data.lastIndex(of: 0x0a) else {
-                states[name] = offset
-                continue
-            }
-            let complete = data[data.startIndex...lastNewline]
-            let text = String(decoding: complete, as: UTF8.self)
-            for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-                let s = String(line)
-                if s.isEmpty { continue }
-                // hashValue is stable within this process, which is all the dedup needs.
-                let hash = s.hashValue
-                if recentHashSet.contains(hash) { continue }   // rotation overlap duplicate
-                recentHashSet.insert(hash)
-                recentHashes.append(hash)
-                if recentHashes.count > hashLimit { recentHashSet.remove(recentHashes.removeFirst()) }
-                fresh.append(s)
-            }
-            states[name] = offset + complete.count
         }
         if !fresh.isEmpty { onLines(fresh) }
     }
 
     // Last N lines of log.txt for the launch-time session resume (edge case 14.6).
+    // Uses the first watched directory that has a log.txt.
     func recentLogLines(count: Int = 200) -> [String] {
-        let path = "\(logDir)/log.txt"
+        for dir in logDirs {
+            let lines = recentLogLines(dir: dir, count: count)
+            if !lines.isEmpty { return lines }
+        }
+        return []
+    }
+
+    private func recentLogLines(dir: String, count: Int) -> [String] {
+        let path = "\(dir)/log.txt"
         guard let handle = FileHandle(forReadingAtPath: path) else { return [] }
         defer { try? handle.close() }
         let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int ?? 0

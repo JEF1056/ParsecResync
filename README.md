@@ -132,7 +132,7 @@ JSON has no comments. The tables below explain every field.
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `parsecd_path` | string | No | Path to the parsecd binary. Default: `/Applications/Parsec.app/Contents/MacOS/parsecd`. If the file is missing, the app shows "Parsec not found". |
-| `parsec_log_dir` | string | No | Directory that holds `log.txt` and `log.1.txt`. Default: `/Users/Shared/.parsec`. Set this to `/var/root/.parsec` if your host runs as root. |
+| `parsec_log_dir` | string | No | Directory that holds `log.txt` and `log.1.txt`, followed first. The app also always follows `/Users/Shared/.parsec` and `~/.parsec`, so this key is rarely needed. Set it to `/var/root/.parsec` if your host runs as root. |
 | `display` | string | No | Persistent UUID of the display to control. Empty or absent: every connected display is changed (displays without the target mode are skipped). A UUID pins exactly one display. Get your UUIDs with `displayplacer list`. |
 | `devices` | object | No | Per-device rules. See below. |
 
@@ -205,8 +205,9 @@ Not in v1:
 
 ## What the app touches
 
-- `log.txt` and `log.1.txt` in `parsec_log_dir` (default
-  `/Users/Shared/.parsec`): read only.
+- `log.txt` and `log.1.txt` in the Parsec log directory (followed: the
+  `parsec_log_dir` config value, `/Users/Shared/.parsec`, `~/.parsec`): read
+  only.
 - Its own files in `~/Library/Application Support/ParsecResync/`: config,
   state, and a lock file.
 

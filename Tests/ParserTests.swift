@@ -27,6 +27,42 @@ func logParserTests() {
     }
 }
 
+// MARK: - LogWatcher
+
+func logWatcherTests() {
+    runTest("LogWatcher: config dir comes first, defaults follow, no repeats") {
+        let dirs = LogWatcher.dirs(configured: "/custom/.parsec")
+        checkEqual(dirs.first, "/custom/.parsec", "configured dir is first")
+        checkEqual(dirs.count, LogWatcher.defaultLogDirs.count + 1, "defaults appended")
+    }
+    runTest("LogWatcher: a default equal to the config value is not duplicated") {
+        let dirs = LogWatcher.dirs(configured: LogWatcher.defaultLogDirs[0])
+        checkEqual(dirs.count, LogWatcher.defaultLogDirs.count, "no duplicate")
+    }
+    runTest("LogWatcher: empty config still yields the defaults") {
+        checkEqual(LogWatcher.dirs(configured: "").count, LogWatcher.defaultLogDirs.count, "defaults only")
+    }
+    // The ml-2 bug: the log lives in ~/.parsec while the app defaulted to
+    // /Users/Shared/.parsec. Watching both must surface the connect line.
+    runTest("LogWatcher: poll finds lines in a second watched directory") {
+        let fm = FileManager.default
+        let dirA = NSTemporaryDirectory() + "pr-a-\(ProcessInfo.processInfo.processIdentifier)"
+        let dirB = NSTemporaryDirectory() + "pr-b-\(ProcessInfo.processInfo.processIdentifier)"
+        try? fm.createDirectory(atPath: dirA, withIntermediateDirectories: true)
+        try? fm.createDirectory(atPath: dirB, withIntermediateDirectories: true)
+
+        let watcher = LogWatcher()
+        watcher.logDirs = [dirA, dirB]
+        var got: [String] = []
+        watcher.onLines = { got = $0 }
+        watcher.start()
+        // start() seeds offsets at EOF, so append after it — same as production.
+        try? "[I 2026-12-15 17:26:07] JEF1056#6600252 connected.\n".write(toFile: "\(dirB)/log.txt", atomically: true, encoding: .utf8)
+        watcher.poll()
+        check(got.contains { $0.hasSuffix("connected.") }, "connect line found in the second dir")
+    }
+}
+
 // MARK: - MemoryJSON
 
 func memoryJSONTests() {

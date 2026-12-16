@@ -19,9 +19,10 @@ Fields:
 
 - `parsecd_path` (string, optional): location of parsecd. Default as shown.
   If the file is missing → app shows "Parsec not found", no crash.
-- `parsec_log_dir` (string, optional): directory ParsecResync follows for
-  `log.txt` / `log.1.txt`. Default `/Users/Shared/.parsec`. Parsec logs under
-  the home of the account that runs it. A host started as root writes to
+- `parsec_log_dir` (string, optional): directory ParsecResync follows first
+  for `log.txt` / `log.1.txt`. It also always follows `/Users/Shared/.parsec`
+  and `~/.parsec`, so you rarely need this key. Parsec logs under the home of
+  the account that runs it. A host started as root writes to
   `/var/root/.parsec`; set this key to match.
 - `display` (string, optional): persistent display UUID to control.
   Empty or absent → every connected display is changed (each display that

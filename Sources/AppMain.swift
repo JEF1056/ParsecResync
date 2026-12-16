@@ -48,7 +48,7 @@ final class AppModel: ObservableObject {
 
         // Follow the log (PLAN section 3 part 1).
         let watcher = LogWatcher()
-        watcher.logDir = config.parsecLogDir
+        watcher.logDirs = LogWatcher.dirs(configured: config.parsecLogDir)
         watcher.onLines = { [weak self] lines in
             for line in lines { self?.machine.feed(line) }
         }
@@ -59,7 +59,7 @@ final class AppModel: ObservableObject {
         let reloader = ConfigReloader(url: store.configURL)
         reloader.onReload = { [weak self] config, error in
             self?.env.parsecdPath = config.parsecdPath
-            self?.watcher?.logDir = config.parsecLogDir
+            self?.watcher?.logDirs = LogWatcher.dirs(configured: config.parsecLogDir)
             self?.machine.updateConfig(config, error: error)
         }
         configReloader = reloader
@@ -128,7 +128,7 @@ final class AppModel: ObservableObject {
     private func resumeFromRecentLog(logDir: String) {
         var active: [String: String] = [:]     // ident -> name, connect minus disconnect
         let watcher = LogWatcher()
-        watcher.logDir = logDir
+        watcher.logDirs = LogWatcher.dirs(configured: logDir)
         for line in watcher.recentLogLines(count: 200) {
             switch LogParser.parse(line) {
             case .connect(let ident, let name): active[ident] = name

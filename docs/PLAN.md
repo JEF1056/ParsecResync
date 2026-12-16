@@ -27,7 +27,9 @@ run it.
 - Stream size = pixel size of the captured display. Proven: host log lines
   `encode_x`/`encode_y` always equal the current display mode. Capture uses
   `screen_capture_kit`.
-- The Parsec host writes its log to `/Users/Shared/.parsec/log.txt`.
+- The Parsec host writes its log to `/Users/Shared/.parsec/log.txt` on the dev
+  rig, and to `~/.parsec/log.txt` on a machine where the host runs as the user
+  with no override. The app follows both. Key line patterns are in section 8.
   It shows session events. Key line patterns are in section 8.
 - The log rotates to `log.1.txt`. Parsecd restarts often. The app must follow
   the file by name and handle restarts (section 4).
@@ -126,8 +128,9 @@ run it.
 
 The app has six parts:
 
-1. **Log watcher.** Follows `/Users/Shared/.parsec/log.txt` and `log.1.txt`
-   with FSEvents (the macOS file-change system). Parses session lines.
+1. **Log watcher.** Follows `log.txt` and `log.1.txt` in the configured log
+   directory plus `/Users/Shared/.parsec` and `~/.parsec`, with FSEvents (the
+   macOS file-change system). Parses session lines.
    Emits events: connect, disconnect, restart.
 2. **Session state machine.** Tracks active sessions. Runs the policy layer.
    Triggers actions. Saves state to
