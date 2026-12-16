@@ -28,9 +28,9 @@ ParsecResync closes this gap:
 ## The Parsec host runs as you (stock setup)
 
 ParsecResync supervises the stock Parsec host: `parsecd` runs as your user,
-started by Parsec.app or by the app's watchdog. No root, no re-sign, no TCC
-surgery. TCC grants for `tv.parsec.www` live in your user database and survive
-Parsec updates.
+started by Parsec.app or by the app's watchdog. No root, no TCC surgery. TCC
+grants for `tv.parsec.www` live in your user database and survive Parsec
+updates.
 
 Two one-time host-side steps make Android touch and capture work:
 
@@ -49,7 +49,7 @@ sudoers line covers it:
 yourname ALL=(root) NOPASSWD: /usr/bin/lldb
 ```
 
-- Menu: "Restart host" respawns parsecd after a crash.
+- Menu: **Restart Parsec host** respawns parsecd after a crash.
 - Enable "Launch at Login" so the app comes back after reboot. Keep Parsec's
   own login item on: it is the normal way the host starts. The app clears a
   stray duplicate instance when it starts the host.
@@ -93,14 +93,6 @@ You can override any device in `config.json` (see Configuration below).
 7. Optional: turn on **Launch at Login** in the menu.
 
 You are done. The app sits in the menu bar.
-
-## Re-sign (fallback only)
-
-Size detection works on the stock Developer ID binary via `sudo -n lldb`. The
-old re-sign pipeline (ad-hoc signature + get-task-allow) is kept as a fallback:
-menu → "Re-sign parsecd". Use it only if sudo lldb scans fail. A Parsec update
-replaces the binary; with the fallback in use you must re-sign again after each
-update. With stock signing you do not.
 
 ## Configuration
 
@@ -161,11 +153,11 @@ The menu bar icon shows the current state. Every state has a one-line tooltip.
 | Idle | No sessions. |
 | Scanning | Session detected; waiting for the client config value. |
 | Applied | Shows detected size → applied mode. |
-| Degraded | Config rules only (no re-sign, or scans keep failing). |
-| Action needed | Re-sign pending, config error, or restore failed. |
+| Degraded | Config rules only (no detection, or scans keep failing). |
+| Action needed | Config error, or restore failed. |
 
-Menu items: **Reload config**, **Re-sign parsecd** (marked "(needed)" when a
-re-sign is pending), **Launch at Login**, **Reset state**, **Quit ParsecResync**.
+Menu items: **Restart Parsec host**, **Launch at Login**, **Reset state**,
+**Quit ParsecResync**.
 
 ## Known limits
 
@@ -189,9 +181,7 @@ Not in v1:
 
 - `/Users/Shared/.parsec/log.txt` and `log.1.txt` — read only.
 - Its own files in `~/Library/Application Support/ParsecResync/`: config,
-  state, a lock file, and the parsecd backup.
-- `/Applications/Parsec.app/Contents/MacOS/parsecd` — only on the fallback
-  re-sign. Stock mode never writes to it.
+  state, and a lock file.
 
 It also runs its bundled `displayplacer` binary to change the display mode,
 and `sudo -n lldb` for size detection.
@@ -200,7 +190,7 @@ and `sudo -n lldb` for size detection.
 
 Parsec updates replace the binary with a fresh Developer ID signature. TCC
 grants for `tv.parsec.www` match by designated requirement, so they survive.
-No re-sign, no Allow click after updates.
+You need no Allow click after updates.
 
 ## Uninstall
 
@@ -208,21 +198,8 @@ No re-sign, no Allow click after updates.
 2. If you enabled Launch at Login and the entry remains, remove it in
    **System Settings** → **General** → **Login Items**.
 3. Delete `/Applications/ParsecResync.app`.
-4. Optional — restore the original parsecd binary. Before the first re-sign, the
-   app copies the original to
-   `~/Library/Application Support/ParsecResync/parsecd.original`. The menu
-   prints this path. To restore it, run:
-
-   ```sh
-   sudo cp ~/Library/Application\ Support/ParsecResync/parsecd.original /Applications/Parsec.app/Contents/MacOS/parsecd
-   ```
-
-   Then restart Parsec with `open -a Parsec`. After you restore the original,
-   size detection stops. Config rules still apply. If you reinstall
-   ParsecResync later, re-sign from its menu to restore detection.
-5. Optional — delete `~/Library/Application Support/ParsecResync/`. This folder
-   holds config, state, and the parsecd backup. Do this after step 4 if you
-   restored the original.
+4. Optional — delete `~/Library/Application Support/ParsecResync/`. This folder
+   holds your config and state.
 
 ## Build from source
 
