@@ -1,23 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- ParsecResync: isometric extruded slab (Parsec-style 3D), charcoal front
-       face with screen hole, teal back slab = depth wall. Teal resize arrows on
-       the 45-degree diagonal through the tile center (256,256). -->
-  <rect width="512" height="512" rx="112" fill="#F4F5F6"/>
-  <g transform="translate(3,-88) skewY(26.565)">
-    <!-- back slab (depth) -->
-    <rect x="189" y="114" width="170" height="190" rx="30" fill="#12A594"/>
-    <!-- front slab -->
-    <rect x="153" y="150" width="170" height="190" rx="30" fill="#23272E"/>
-    <!-- screen hole: teal inner wall + light screen with resize double-arrow -->
-    <rect x="190" y="200" width="104" height="92" rx="12" fill="#12A594"/>
-    <rect x="202" y="212" width="80" height="68" rx="8" fill="#F4F5F6"/>
-    <line x1="230" y1="234" x2="254" y2="258" stroke="#23272E" stroke-width="12" stroke-linecap="round"/>
-    <polygon points="210,214 248,224 220,252" fill="#23272E"/>
-    <polygon points="274,278 236,268 264,240" fill="#23272E"/>
-  </g>
-  <!-- resize arrows: exact mirrors about (256,256) -->
-  <line x1="116" y1="116" x2="148" y2="148" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
-  <polygon points="84,84 157,101 101,157" fill="#12A594"/>
-  <line x1="364" y1="364" x2="396" y2="396" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
-  <polygon points="428,428 355,411 411,355" fill="#12A594"/>
+  <!-- ParsecResync: Material Symbols style. One concept (display + resize),
+       bold uniform strokes, two colors: indigo tile, white glyph. -->
+  <rect width="512" height="512" rx="112" fill="#4F46E5"/>
+  <!-- screen frame -->
+  <rect x="112" y="144" width="288" height="200" rx="40" fill="none" stroke="#FFFFFF" stroke-width="40"/>
+  <!-- top-left corner arrow (inside frame, pointing out) -->
+  <line x1="186" y1="218" x2="232" y2="264" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round"/>
+  <polygon points="152,184 210,194 162,242" fill="#FFFFFF"/>
+  <!-- bottom-right corner arrow (inside frame, pointing out) -->
+  <line x1="326" y1="270" x2="280" y2="224" stroke="#FFFFFF" stroke-width="40" stroke-linecap="round"/>
+  <polygon points="360,304 302,294 350,246" fill="#FFFFFF"/>
 </svg>
