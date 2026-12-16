@@ -13,6 +13,6 @@
     <!-- resize wedges in the screen corners: curved base follows the
          screen's corner rounding, tip points out of the corner -->
     <path d="M173,249 A46,46 0 0 1 219,203 L169,199 Z" fill="#FFFFFF"/>
-    <path d="M277,261 A46,46 0 0 0 231,307 L281,311 Z" fill="#FFFFFF"/>
+    <path d="M277,261 A46,46 0 0 1 231,307 L281,311 Z" fill="#FFFFFF"/>
   </g>
 </svg>
