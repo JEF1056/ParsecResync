@@ -13,7 +13,7 @@ final class SystemEnv {
     var displayplacerPath: String
     var parsecdPath: String
     // Test hook: when set, used instead of the real lldb scan.
-    var scanProvider: (() -> DetectedResolution?)?
+    var scanProvider: ((Bool) -> DetectedResolution?)?
     // Test hooks for time and scheduling.
     var clock: () -> Date = { Date() }
     var scheduler: ((TimeInterval, @escaping () -> Void) -> Void)?
@@ -173,21 +173,21 @@ final class SystemEnv {
 
     // MARK: - Memory scan (lldb)
 
-    func scanOnce() -> DetectedResolution? {
-        if let scanProvider { return scanProvider() }
+    func scanOnce(wide: Bool) -> DetectedResolution? {
+        if let scanProvider { return scanProvider(wide) }
         guard let pid = parsecdPID() else { return nil }
-        return Scanner.scan(pid: pid)
+        return Scanner.scan(pid: pid, wide: wide)
     }
 
     // Async scan: runs off the main thread, delivers the result on the main
     // thread (SessionMachine is main-thread only).
-    func scanOnceAsync(_ completion: @escaping (DetectedResolution?) -> Void) {
+    func scanOnceAsync(wide: Bool, _ completion: @escaping (DetectedResolution?) -> Void) {
         if let scanExecutor {
-            scanExecutor { completion(self.scanOnce()) }
+            scanExecutor { completion(self.scanOnce(wide: wide)) }
             return
         }
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let detected = self?.scanOnce()
+            let detected = self?.scanOnce(wide: wide)
             DispatchQueue.main.async { completion(detected) }
         }
     }
@@ -202,14 +202,16 @@ enum Scanner {
     // both calls pass an explicit binary path.
     private static let env = SystemEnv(displayplacerPath: lldbPath, parsecdPath: "")
 
-    // Every scan covers the whole heap. The address Parsec keeps the client
-    // config at varies by machine: on one Mac it landed at 0x71d3c10031, far
-    // below the old 0x70000000000 fast-path floor, so the fast scan found
-    // nothing and the resize never happened. MemoryJSON.extract rejects static
-    // key tables and zero-template entries by content, so the wide range is safe.
-    static func scan(pid: Int32) -> DetectedResolution? {
-        let range = "0x100000000 0x7fffffffffff"
-        let timeout: TimeInterval = 150
+    // Two ranges. The narrow one covers where Apple Silicon puts the malloc
+    // zones, which is where Parsec's client config lives on every Mac measured
+    // (0x71... to 0x76...). It takes ~6 s. The wide one covers the whole heap
+    // and takes ~68 s, and only runs on the final attempt: a long scan freezes
+    // parsecd, and the client reads that stall as a slow network.
+    // MemoryJSON.extract rejects static key tables and zero templates by
+    // content, so neither range needs an address filter.
+    static func scan(pid: Int32, wide: Bool) -> DetectedResolution? {
+        let range = wide ? "0x100000000 0x7fffffffffff" : "0x4000000000 0x8000000000"
+        let timeout: TimeInterval = wide ? 150 : 30
         // Proven template (PLAN section 6); the whole memory-find command is one -o argument.
         let findCmd = "memory find -s \"resolutionX\\\":\" -c 40 \(range)"
         let r = runLldb(pid: pid, command: findCmd, timeout: timeout)

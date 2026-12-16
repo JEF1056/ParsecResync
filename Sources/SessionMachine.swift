@@ -157,7 +157,7 @@ final class SessionMachine {
         // every guard when the result lands (edge 14.3: the client may have
         // left, or another scan may have applied, while this one ran).
         scanInFlight = true
-        env.scanOnceAsync { [weak self] detected in
+        env.scanOnceAsync(wide: lastAttempt) { [weak self] detected in
             guard let self else { return }
             self.scanInFlight = false
             guard let idx = self.sessions.firstIndex(where: { $0.ident == ident }) else { return }

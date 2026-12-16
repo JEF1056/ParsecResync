@@ -65,15 +65,16 @@ run it.
 
 - lldb attaches to the stock Developer ID parsecd only as root. The app runs
   `sudo -n lldb` (section 7). No re-sign, no `get-task-allow` needed.
-- Search cost, measured on two Macs:
-  - High address range only (`0x70000000000`–`0x7fffffffffff`): ~1–3 s.
-  - Full range (`0x100000000`–`0x7fffffffffff`): ~67–82 s.
-- Always scan the full range. The runtime copy of the JSON can sit anywhere in
-  the heap: on one Mac it landed at `0x71d3c10031`, below the high-range floor,
-  so a high-range-only scan found nothing and no resize happened. Static key
-  tables also live down there. Filter hits by content, not by address
-  (section 6). Because one scan outlasts the tick spacing, only one lldb
-  attach may run at a time.
+- Search cost, measured on two Apple Silicon Macs:
+  - Malloc-zone band (`0x4000000000`–`0x8000000000`): ~5–6 s.
+  - Full heap (`0x100000000`–`0x7fffffffffff`): ~68–88 s.
+- The client config landed in the band on every Mac measured (addresses
+  `0x71...` to `0x76...`), so the band is the fast path and the full heap is
+  the fallback. An earlier high-range floor of `0x70000000000` was above both
+  and found nothing, so no resize happened. Filter hits by content, not by
+  address (section 6). A wide scan freezes parsecd long enough for the client
+  to report a slow network, so it runs only on the final attempt. Only one
+  lldb attach may run at a time.
 - A mid-session scan does not drop the session. A 74-second freeze did not
   disconnect the client.
 - After every lldb batch, send `kill -CONT <pid>`. Detach leaves the process
@@ -258,9 +259,10 @@ have one.)
 
 Run this after a connect event, and after a restart-resume:
 
-1. At t+10 s, +25 s, +45 s, +75 s and t+90 s: run a full-range scan (67–82 s
-   each). Search string: `resolutionX":` (with quote and colon). This matches
-   only runtime JSON, not static key tables. Range: `0x100000000` to
+1. At t+10 s, +25 s, +45 s, +75 s: run a band scan (~6 s). At t+90 s, run a
+   full-heap scan (~68–88 s) as the fallback. Search string: `resolutionX":`
+   (with quote and colon). This matches only runtime JSON, not static key
+   tables. Band: `0x4000000000` to `0x8000000000`. Full heap: `0x100000000` to
    `0x7fffffffffff`. A tick that lands while a scan is still running is
    skipped: two lldb attaches on one process collide.
 2. For each hit: read memory from address−128 to address+384. Extract the

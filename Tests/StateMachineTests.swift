@@ -43,7 +43,7 @@ final class MachineFixture {
                         parsecdPath: dir.appendingPathComponent("parsecd-missing").path)
         env.clock = { [weak self] in self?.fakeNow ?? Date() }
         env.scheduler = { [weak self] delay, work in self?.scheduled.append((delay, work)) }
-        env.scanProvider = { [weak self] in
+        env.scanProvider = { [weak self] _ in
             guard let self, !self.scanQueue.isEmpty else { return nil }
             return self.scanQueue.removeFirst()
         }
