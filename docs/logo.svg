@@ -12,7 +12,7 @@
     <rect x="165" y="195" width="120" height="120" rx="8" fill="#1E2126"/>
     <!-- resize wedges in the screen corners: curved base follows the
          screen's corner rounding, tip points out of the corner -->
-    <path d="M173,249 A46,46 0 0 1 219,203 L169,199 Z" fill="#FFFFFF"/>
-    <path d="M277,261 A46,46 0 0 1 231,307 L281,311 Z" fill="#FFFFFF"/>
+    <path d="M183,243 Q208,238 213,213 L184,207 Q175,205 181,234 Z" fill="#FFFFFF"/>
+    <path d="M267,267 Q242,272 237,297 L266,303 Q275,305 269,276 Z" fill="#FFFFFF"/>
   </g>
 </svg>
