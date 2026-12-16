@@ -85,6 +85,11 @@ final class AppModel: ObservableObject {
             parsecMissing = true
             note("Parsec is not installed at \(env.parsecdPath). If it moved, set parsecd_path in config.json.")
         }
+        // Size detection needs passwordless lldb. Say so at launch instead of
+        // letting every scan fail quietly 90 s into the first session.
+        if env.run("/usr/bin/sudo", ["-n", "/usr/bin/lldb", "--version"], timeout: 10).code != 0 {
+            machine.addWarning("Size detection is blocked. Add the sudoers line from the install steps.")
+        }
 
         // One-time input-privilege request: the stock user host inherits this
         // app's Accessibility grant context for injection prompts.

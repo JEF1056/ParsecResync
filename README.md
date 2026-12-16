@@ -26,34 +26,28 @@ ParsecResync changes the mode for you:
    media stays paused. The app does not start or resume anything. Chrome needs
    a one-time setting: View > Developer > "Allow JavaScript from Apple Events".
 
-## The Parsec host runs as you (stock setup)
+## The Parsec host runs as you
 
 ParsecResync supervises the stock Parsec host. `parsecd` runs as your user.
-Parsec.app starts it, or the watchdog in this app starts it. You need no root.
-You need no TCC surgery. TCC grants for `tv.parsec.www` live in your user
-database. They survive Parsec updates.
+Parsec.app starts it, or the watchdog in this app starts it. You need no root
+and no TCC surgery. TCC grants for `tv.parsec.www` live in your user database,
+so they survive Parsec updates.
 
-Two one-time steps on the host make Android touch and capture work:
-
-1. **Virtual USB driver:** Parsec settings → Host tab → "Parsec Virtual USB" →
-   install the driver link. Without it, touch input from Android clients dies
-   (`mty_hid` finds no virtual device).
-2. **Permissions for Parsec.app** (System Settings → Privacy & Security):
-   Screen Recording and Accessibility. Allow each one.
-
-ParsecResync itself needs no Screen Recording permission. It never captures
-pixels. It runs one privileged command, `sudo -n lldb`, to read the client
-size. Stock `parsecd` is Developer ID signed and blocks user-level attach.
-One sudoers line covers it:
+ParsecResync needs no Screen Recording permission. It never captures pixels.
+It runs one privileged command, `sudo -n lldb`, to read the size a client
+asked for. Stock `parsecd` is Developer ID signed and blocks user-level
+attach, so the attach has to run as root. One sudoers line covers it:
 
 ```
 yourname ALL=(root) NOPASSWD: /usr/bin/lldb
 ```
 
-- Menu: **Restart Parsec host** respawns parsecd after a crash.
-- Turn on "Launch at Login" so the app comes back after reboot. Keep Parsec's
-  own login item on. It is the normal way the host starts. The app clears a
-  stray duplicate instance when it starts the host.
+`install.sh` writes that line for you.
+
+- **Restart Parsec host** respawns parsecd after a crash.
+- Turn on **Launch at Login** so the app comes back after reboot. Keep
+  Parsec's own login item on. It is the normal way the host starts. The app
+  clears a stray duplicate instance when it starts the host.
 - A setuid bit on the binary does not work. Parsec exits when it detects
   setugid().
 - A system LaunchDaemon (root, no sudo) also fails. It has no WindowServer
@@ -80,25 +74,47 @@ You can override any device in `config.json` (see Configuration below).
 
 ## Install
 
-You do not need Homebrew for this download. The app bundle includes
-`displayplacer`.
+You need the app and one sudoers line. `install.sh` does both. You do not need
+Homebrew: the app bundle includes `displayplacer`.
 
-1. Add the sudoers line above (one line, scoped to lldb).
-2. Download `ParsecResync.zip` from the
+1. Download `ParsecResync.zip` from the
    [releases page](https://github.com/JEF1056/ParsecResync/releases). Unzip it.
-3. Move `ParsecResync.app` to `/Applications`. Do this before the first
-   launch. Launch at Login needs a stable path.
-4. Start the app for the first time:
-   - In Finder, right-click (or Control-click) `ParsecResync.app`. Click
-     **Open**. Then click **Open** again in the dialog.
-   - If macOS blocks the app, open **System Settings** → **Privacy & Security**.
-     Scroll down to the **Security** section. Click **Open Anyway** next to
-     the message about ParsecResync.
-5. Do the one-time Parsec host setup above: virtual USB driver and the two
-   Parsec.app permissions.
-6. Optional: turn on **Launch at Login** in the menu.
+2. Double-click `Install.command`. It copies the app to `/Applications`,
+   clears the Gatekeeper flag, and writes the sudoers line.
+3. Turn on **Launch at Login** in the menu.
 
-You are done. The app sits in the menu bar.
+If Parsec already streams video to you and accepts your input, you are done.
+The Parsec-side setup below is already in place for you.
+
+### Only if Parsec is not set up yet
+
+- **Virtual USB driver:** Parsec settings → Host tab → "Parsec Virtual USB".
+  Without it, touch, mouse and keyboard from a phone do not work.
+- **Permissions for Parsec.app** (System Settings → Privacy & Security):
+  Screen Recording and Accessibility. Allow each one.
+
+### Optional: pause Chrome during a session
+
+Chrome video never registers a system media session, so the app pauses it with
+AppleScript instead of MediaRemote. That needs Chrome's View → Developer →
+"Allow JavaScript from Apple Events" setting, plus a one-time macOS Automation
+grant. Without it Chrome keeps playing. Spotify, IINA, QuickTime and VLC still
+pause.
+
+### If you would rather not double-click
+
+Add this to `/etc/sudoers.d/parsecresync`:
+
+```
+yourname ALL=(root) NOPASSWD: /usr/bin/lldb
+```
+
+Then set the file to mode `0440` and own it `root:wheel`. Sudo ignores a
+sudoers.d file with looser permissions.
+
+Move `ParsecResync.app` to `/Applications` before the first launch. Launch at
+Login needs a stable path. The app is ad-hoc signed and not notarized, so
+right-click it, click **Open**, then click **Open** again.
 
 ## Configuration
 
@@ -220,6 +236,7 @@ the app bundle.
 ./test.sh        # headless test suite; no display or Parsec needed
 ./build.sh       # compile, assemble dist/ParsecResync.app, ad-hoc sign, zip
 ./build.sh test  # run the tests first, then build
+./install.sh     # copy to /Applications and write the sudoers line
 ```
 
 ## More information

@@ -82,9 +82,11 @@ if [ -f "$APP_DIR/Contents/Resources/displayplacer" ]; then
 fi
 codesign -s - --force "$APP_DIR"
 
-# 5. Zip for distribution (ad-hoc signed zip on GitHub releases; users
-#    right-click -> Open on first launch — PLAN section 12).
+# 5. Zip for distribution. Install.command is the double-click installer:
+#    macOS runs .command files in Terminal, so the user needs no shell skills.
 rm -f dist/$APP_NAME.zip
-(cd dist && zip -qry "$APP_NAME.zip" "$APP_NAME.app")
+cp install.sh "dist/Install.command"
+chmod +x "dist/Install.command"
+(cd dist && zip -qry "$APP_NAME.zip" "$APP_NAME.app" "Install.command")
 
 echo "Built $APP_DIR and dist/$APP_NAME.zip"

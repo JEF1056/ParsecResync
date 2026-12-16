@@ -448,7 +448,7 @@ final class SessionMachine {
 
     // MARK: - Helpers
 
-    private func addWarning(_ message: String) {
+    func addWarning(_ message: String) {
         guard !warnings.contains(message) else { return }
         warnings.append(message)
         if warnings.count > 5 { warnings.removeFirst(warnings.count - 5) }
