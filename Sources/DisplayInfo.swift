@@ -111,6 +111,17 @@ enum Policy {
     static func plan(display: DPDisplay, detected: DetectedResolution?, rule: DeviceRule?) -> ApplyPlan? {
         if case .keep = rule?.action { return nil }
 
+        // Parsec reports a Retina client's backing pixels (2x logical). When that
+        // is larger than the display can show, it is HiDPI backing: halve to the
+        // logical size so the host picks a mode near the client's actual setting
+        // instead of the largest mode under the oversized request.
+        let nativeW = display.modes.map(\.w).max() ?? 0
+        func logical(_ w: Int, _ h: Int) -> (Int, Int) {
+            var (w, h) = (w, h)
+            while nativeW > 0 && w > nativeW && w % 2 == 0 && h % 2 == 0 { w /= 2; h /= 2 }
+            return (w, h)
+        }
+
         var targetW: Int, targetH: Int, capW: Int, capH: Int, hzHint: Int?
         switch rule?.action {
         case .force(let w, let h, let hz):
@@ -119,12 +130,12 @@ enum Policy {
             hzHint = hz ?? (detected.flatMap { $0.refresh > 0 ? $0.refresh : nil }) ?? 60
         case .cap(let w, let h):
             guard let det = detected else { return nil }
-            (targetW, targetH) = normalize(det.width, det.height)
+            (targetW, targetH) = logical(det.width, det.height)
             capW = max(w, 1); capH = max(h, 1)
             hzHint = det.refresh > 0 ? det.refresh : nil
         case .keep, nil:
             guard let det = detected else { return nil }
-            (targetW, targetH) = normalize(det.width, det.height)
+            (targetW, targetH) = logical(det.width, det.height)
             if min(targetW, targetH) <= 1200 {
                 // Mobile class heuristic (PLAN section 5 step 3).
                 capW = 1280; capH = 720

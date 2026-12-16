@@ -92,11 +92,21 @@ func policyTests(fixtureList: String) {
         guard let plan else { check(false, "plan produced"); return }
         checkEqual([plan.resW, plan.resH], [1024, 576], "larger mode wins the tie")
     }
-    runTest("Policy: 5K client on a 1440p host gets the largest 16:9 mode, not 640x360") {
+    runTest("Policy: Retina 5K backing (5120x2880) halves to the client's logical 2560x1440") {
+        // Parsec reports backing pixels. 5120x2880 exceeds the display's largest
+        // mode width (3840), so it is HiDPI backing: halve to 2560x1440, a real
+        // mode here, instead of grabbing the biggest mode under the oversized ask.
         let detected = DetectedResolution(width: 5120, height: 2880, refresh: 60)
         let plan = Policy.plan(display: main, detected: detected, rule: nil)
         guard let plan else { check(false, "plan produced"); return }
-        checkEqual([plan.resW, plan.resH], [3840, 2160], "largest supported mode")
+        checkEqual([plan.resW, plan.resH], [2560, 1440], "logical size, not 3840x2160")
+    }
+    runTest("Policy: detection within native width is not halved") {
+        // 3840x2160 equals the largest mode width, so it is already a native ask.
+        let detected = DetectedResolution(width: 3840, height: 2160, refresh: 60)
+        let plan = Policy.plan(display: main, detected: detected, rule: nil)
+        guard let plan else { check(false, "plan produced"); return }
+        checkEqual([plan.resW, plan.resH], [3840, 2160], "kept at native size")
     }
     runTest("Policy: targetDisplays conf pin vs every display") {
         checkEqual(Policy.targetDisplays(in: displays, configUUID: second.persistentID).map(\.persistentID),
