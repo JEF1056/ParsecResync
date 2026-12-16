@@ -1,19 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <!-- ParsecResync: Material-flat mark, Google-style geometry. Off-white tile,
-       two-tone monitor (charcoal bezel, light screen), chunky teal resize
-       arrows gripping the screen corners. -->
+  <!-- ParsecResync: isometric extruded slab (Parsec-style 3D), charcoal front
+       face with screen hole, teal back slab = depth wall. Teal resize arrows on
+       the 45-degree diagonal through the tile center (256,256). -->
   <rect width="512" height="512" rx="112" fill="#F4F5F6"/>
-  <!-- monitor bezel -->
-  <rect x="136" y="152" width="240" height="168" rx="24" fill="#23272E"/>
-  <!-- screen -->
-  <rect x="160" y="176" width="192" height="120" rx="12" fill="#F4F5F6"/>
-  <!-- stand -->
-  <rect x="236" y="320" width="40" height="36" fill="#23272E"/>
-  <rect x="192" y="356" width="128" height="24" rx="12" fill="#23272E"/>
-  <!-- top-left resize arrow -->
-  <line x1="124" y1="124" x2="172" y2="172" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
-  <polygon points="88,88 161,105 105,161" fill="#12A594"/>
-  <!-- bottom-right resize arrow -->
-  <line x1="340" y1="340" x2="388" y2="388" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
-  <polygon points="424,424 351,407 407,351" fill="#12A594"/>
+  <g transform="translate(3,-88) skewY(26.565)">
+    <!-- back slab (depth) -->
+    <rect x="189" y="114" width="170" height="190" rx="30" fill="#12A594"/>
+    <!-- front slab -->
+    <rect x="153" y="150" width="170" height="190" rx="30" fill="#23272E"/>
+    <!-- screen hole: teal inner wall + light screen with resize double-arrow -->
+    <rect x="190" y="200" width="104" height="92" rx="12" fill="#12A594"/>
+    <rect x="202" y="212" width="80" height="68" rx="8" fill="#F4F5F6"/>
+    <line x1="230" y1="234" x2="254" y2="258" stroke="#23272E" stroke-width="12" stroke-linecap="round"/>
+    <polygon points="210,214 248,224 220,252" fill="#23272E"/>
+    <polygon points="274,278 236,268 264,240" fill="#23272E"/>
+  </g>
+  <!-- resize arrows: exact mirrors about (256,256) -->
+  <line x1="116" y1="116" x2="148" y2="148" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
+  <polygon points="84,84 157,101 101,157" fill="#12A594"/>
+  <line x1="364" y1="364" x2="396" y2="396" stroke="#12A594" stroke-width="28" stroke-linecap="round"/>
+  <polygon points="428,428 355,411 411,355" fill="#12A594"/>
 </svg>
