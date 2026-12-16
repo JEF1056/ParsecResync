@@ -25,13 +25,14 @@ final class SessionMachine {
     private(set) var applied: AppliedState?
     private(set) var warnings: [String] = []
     private(set) var degraded = false          // config-rules-only mode (scans keep failing)
+    private var scanInFlight = false           // a scan takes up to 150 s; ticks that land inside it are skipped
 
     var config: AppConfig
     let env: SystemEnv
     let store: StateStore
     var onChange: (() -> Void)?
 
-    static let scanDelays: [TimeInterval] = [10, 25, 45, 75]   // high-range scans (PLAN section 6)
+    static let scanDelays: [TimeInterval] = [10, 25, 45, 75]   // retries (PLAN section 6)
     static let fullScanDelay: TimeInterval = 90
     static let orphanTimeout: TimeInterval = 300               // 5 minutes without activity
     // Parsec starts its screen-capture stream ~1 s after connect and needs it
@@ -139,22 +140,26 @@ final class SessionMachine {
     private func startScans(ident: String) {
         guard sessions.contains(where: { $0.ident == ident }) else { return }
         for delay in Self.scanDelays {
-            env.schedule(delay) { [weak self] in self?.attemptScan(ident: ident, fullRange: false) }
+            env.schedule(delay) { [weak self] in self?.attemptScan(ident: ident, lastAttempt: false) }
         }
-        env.schedule(Self.fullScanDelay) { [weak self] in self?.attemptScan(ident: ident, fullRange: true) }
+        env.schedule(Self.fullScanDelay) { [weak self] in self?.attemptScan(ident: ident, lastAttempt: true) }
     }
 
-    private func attemptScan(ident: String, fullRange: Bool) {
+    // `lastAttempt` marks the final tick, the one that gives up and warns.
+    private func attemptScan(ident: String, lastAttempt: Bool) {
         guard let idx = sessions.firstIndex(where: { $0.ident == ident }) else { return }  // edge 14.3: fast disconnect
         guard applied == nil else { return }                                                // first change wins
         guard !sessions[idx].scanDone else { return }
+        guard !scanInFlight else { return }   // one lldb attach per process at a time
         guard env.now().timeIntervalSince(sessions[idx].lastActivity) < Self.orphanTimeout else { return }
 
         // lldb can take up to 150 s: run it off the main thread and re-check
         // every guard when the result lands (edge 14.3: the client may have
         // left, or another scan may have applied, while this one ran).
-        env.scanOnceAsync(fullRange: fullRange) { [weak self] detected in
+        scanInFlight = true
+        env.scanOnceAsync { [weak self] detected in
             guard let self else { return }
+            self.scanInFlight = false
             guard let idx = self.sessions.firstIndex(where: { $0.ident == ident }) else { return }
             guard self.applied == nil else { return }
             guard !self.sessions[idx].scanDone else { return }
@@ -163,7 +168,7 @@ final class SessionMachine {
                 self.resolveDetection(ident: ident, detected: detected)
                 return
             }
-            if fullRange {
+            if lastAttempt {
                 // No hits by t+90 s and the full scan found nothing: conf fallback + warning (PLAN section 4).
                 self.sessions[idx].scanDone = true
                 self.degraded = true

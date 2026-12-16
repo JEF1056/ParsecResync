@@ -90,7 +90,7 @@ The app PID and the lock file PID must match. `parsecd` must be running.
 ## 4. Verify size detection can work
 
 ```sh
-ssh <host> 'PID=$(pgrep -f "/Applications/Parsec.app/Contents/MacOS/parsecd" | head -1); sudo -n lldb -b -p "$PID" -o "memory find -s \"resolutionX\\\":" -c 1 0x70000000000 0x7fffffffffff" detach quit 2>&1 | tail -3; sudo -n kill -CONT "$PID"'
+ssh <host> 'PID=$(pgrep -f "/Applications/Parsec.app/Contents/MacOS/parsecd" | head -1); sudo -n lldb -b -p "$PID" -o "memory find -s \"resolutionX\\\":" -c 1 0x100000000 0x7fffffffffff" detach quit 2>&1 | tail -3; sudo -n kill -CONT "$PID"'
 ```
 
 Check: lldb prints process attach output, not `attach failed` or a permission

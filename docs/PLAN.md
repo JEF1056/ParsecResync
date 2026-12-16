@@ -65,12 +65,15 @@ run it.
 
 - lldb attaches to the stock Developer ID parsecd only as root. The app runs
   `sudo -n lldb` (section 7). No re-sign, no `get-task-allow` needed.
-- Search cost, measured on this Mac:
-  - High address range only (`0x70000000000`–`0x7fffffffffff`): ~2 s.
-  - Full range (`0x100000000`–`0x7fffffffffff`): ~75–82 s.
-- Runtime copies of the JSON can be in the high range OR the low range.
-  Static key tables live below `0x70000000000`. Filter hits by content, not
-  by address (section 6).
+- Search cost, measured on two Macs:
+  - High address range only (`0x70000000000`–`0x7fffffffffff`): ~1–3 s.
+  - Full range (`0x100000000`–`0x7fffffffffff`): ~67–82 s.
+- Always scan the full range. The runtime copy of the JSON can sit anywhere in
+  the heap: on one Mac it landed at `0x71d3c10031`, below the high-range floor,
+  so a high-range-only scan found nothing and no resize happened. Static key
+  tables also live down there. Filter hits by content, not by address
+  (section 6). Because one scan outlasts the tick spacing, only one lldb
+  attach may run at a time.
 - A mid-session scan does not drop the session. A 74-second freeze did not
   disconnect the client.
 - After every lldb batch, send `kill -CONT <pid>`. Detach leaves the process
@@ -255,10 +258,11 @@ have one.)
 
 Run this after a connect event, and after a restart-resume:
 
-1. At t+10 s, +25 s, +45 s, +75 s: run a high-range scan (~2 s each).
-   Search string: `resolutionX":` (with quote and colon). This matches only
-   runtime JSON, not static key tables. Range: `0x70000000000` to
-   `0x7fffffffffff`.
+1. At t+10 s, +25 s, +45 s, +75 s and t+90 s: run a full-range scan (67–82 s
+   each). Search string: `resolutionX":` (with quote and colon). This matches
+   only runtime JSON, not static key tables. Range: `0x100000000` to
+   `0x7fffffffffff`. A tick that lands while a scan is still running is
+   skipped: two lldb attaches on one process collide.
 2. For each hit: read memory from address−128 to address+384. Extract the
    full `{...}` object that contains `resolutionX`. Parse `resolutionX`,
    `resolutionY`, `refreshRate`.
@@ -428,8 +432,8 @@ Rules:
    rebooted while a 720p mode was applied. On launch: if state.json says
    "applied" and the current mode ≠ the saved normal mode → restore once,
    clear state, note it in the menu. This prevents a stuck-at-720p desktop.
-2. **lldb hang.** Put a timeout on every lldb call (30 s high-range, 150 s
-   full-range). On timeout or error: send `kill -CONT <pid>`, mark the scan
+2. **lldb hang.** Put a timeout on every lldb call (150 s find, 60 s read).
+   On timeout or error: send `kill -CONT <pid>`, mark the scan
    failed, continue the schedule or fall back to conf. Without this, a hung
    debugger leaves parsecd stopped and the stream frozen forever.
 3. **Fast connect/disconnect race.** The client connects and leaves before

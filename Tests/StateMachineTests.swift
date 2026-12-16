@@ -43,7 +43,7 @@ final class MachineFixture {
                         parsecdPath: dir.appendingPathComponent("parsecd-missing").path)
         env.clock = { [weak self] in self?.fakeNow ?? Date() }
         env.scheduler = { [weak self] delay, work in self?.scheduled.append((delay, work)) }
-        env.scanProvider = { [weak self] _ in
+        env.scanProvider = { [weak self] in
             guard let self, !self.scanQueue.isEmpty else { return nil }
             return self.scanQueue.removeFirst()
         }
@@ -240,6 +240,25 @@ func stateMachineTests(fixtureList: String) {
         f.fireAll()
         checkEqual(f.dpCalls().count, 0, "no displayplacer calls after race")
         check(f.machine.applied == nil, "nothing applied")
+    }
+
+    // A full-range scan outlasts the tick spacing (67-82 s vs ticks at 10/25/45/75),
+    // so ticks that land inside a running scan must be skipped: two lldb attaches
+    // on one process collide.
+    runTest("SM: a tick during an in-flight scan is skipped") {
+        let f = MachineFixture(fixtureList: fixtureList)
+        var pending: [() -> Void] = []
+        f.env.scanExecutor = { pending.append($0) }     // defer instead of inline
+        f.machine.feed(pixelConnect)
+        checkEqual(f.scheduled.count, 5, "four retries plus the final attempt")
+
+        f.scheduled.min { $0.delay < $1.delay }!.work() // t+10 scan starts
+        checkEqual(pending.count, 1, "first scan started")
+        f.scheduled.min { $0.delay < $1.delay }!.work() // t+25 lands mid-scan
+        checkEqual(pending.count, 1, "second tick skipped while the first scan runs")
+
+        pending.removeFirst()()
+        checkEqual(pending.count, 0, "scan finished and released the guard")
     }
 
     runTest("SM: manual mode change mid-session keeps user's choice (edge 14.4)") {
